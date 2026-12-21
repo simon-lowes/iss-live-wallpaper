@@ -102,17 +102,17 @@ The capture script works on Linux with minor modifications (`stat` syntax and ha
 
 - A Linux distribution with systemd (Ubuntu 20.04+, Fedora 36+, Arch, etc.)
 - Wayland (wlroots-based: Sway, Hyprland, River) **or** X11
-- ffmpeg, yt-dlp, mpv, socat
+- ffmpeg, yt-dlp, mpv, socat, inotify-tools, jq
 
 ```bash
 # Ubuntu / Debian
-sudo apt install ffmpeg yt-dlp mpv socat inotify-tools
+sudo apt install ffmpeg yt-dlp mpv socat inotify-tools jq
 
 # Fedora
-sudo dnf install ffmpeg yt-dlp mpv socat inotify-tools
+sudo dnf install ffmpeg yt-dlp mpv socat inotify-tools jq
 
 # Arch
-sudo pacman -S ffmpeg yt-dlp mpv socat inotify-tools
+sudo pacman -S ffmpeg yt-dlp mpv socat inotify-tools jq
 ```
 
 ### Wallpaper Player
@@ -131,11 +131,14 @@ git clone https://github.com/GhostNaN/mpvpaper /tmp/mpvpaper
 cd /tmp/mpvpaper && meson setup build --prefix=/usr/local && ninja -C build && sudo ninja -C build install
 ```
 
-Run:
+Run (keeping the `mpv` IPC socket in a user-private `0700` directory, never `/tmp`):
 
 ```bash
+SOCKET_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache/iss-wallpaper}"
+mkdir -p "$SOCKET_DIR" && chmod 700 "$SOCKET_DIR"
+
 mpvpaper -f -p \
-  -o "--loop --no-audio --panscan=1 --hwdec=auto --input-ipc-server=/tmp/mpvpaper-socket" \
+  -o "--loop --no-audio --panscan=1 --hwdec=auto --input-ipc-server=${SOCKET_DIR}/mpv.sock" \
   '*' ~/.local/share/iss-wallpaper/loops/loop_a.mp4
 ```
 
@@ -161,9 +164,12 @@ cd /tmp/xwinwrap && make && sudo make install
 Run:
 
 ```bash
+SOCKET_DIR="${XDG_RUNTIME_DIR:-$HOME/.cache/iss-wallpaper}"
+mkdir -p "$SOCKET_DIR" && chmod 700 "$SOCKET_DIR"
+
 xwinwrap -ni -nf -b -fs -un -- mpv --wid=%WID \
   --loop-file=inf --no-audio --panscan=1.0 --hwdec=auto \
-  --input-ipc-server=/tmp/xwinwrap-mpv-socket \
+  --input-ipc-server="${SOCKET_DIR}/mpv.sock" \
   ~/.local/share/iss-wallpaper/loops/loop_a.mp4
 ```
 
@@ -180,14 +186,12 @@ xwinwrap -ni -nf -b -g 1920x1080+1920+0 -un -- mpv --wid=%WID --loop-file=inf --
 
 ### Swapping Videos (A/B Pattern)
 
-Both mpvpaper and xwinwrap use mpv, which supports IPC control via a JSON socket. When the capture script writes a new loop file, swap it in with:
+Both mpvpaper and xwinwrap use mpv, which supports IPC control via a JSON socket. Because mpv's IPC server accepts privileged commands (including shell execution), always place the socket in a user-private `0700` directory (`${XDG_RUNTIME_DIR:-$HOME/.cache/iss-wallpaper}/mpv.sock`), never in world-writable `/tmp`. When the capture script writes a new loop file, swap it in with:
 
 ```bash
-# mpvpaper
-echo '{"command":["loadfile","/path/to/loop_b.mp4","replace"]}' | socat - /tmp/mpvpaper-socket
-
-# xwinwrap
-echo '{"command":["loadfile","/path/to/loop_b.mp4","replace"]}' | socat - /tmp/xwinwrap-mpv-socket
+SOCKET="${XDG_RUNTIME_DIR:-$HOME/.cache/iss-wallpaper}/mpv.sock"
+jq -cn --arg f "$HOME/.local/share/iss-wallpaper/loops/loop_b.mp4" \
+  '{"command":["loadfile",$f,"replace"]}' | socat - "$SOCKET"
 ```
 
 A file watcher script automates this using `inotifywait`:
@@ -195,13 +199,22 @@ A file watcher script automates this using `inotifywait`:
 ```bash
 #!/usr/bin/env bash
 # iss-watcher.sh — watches for new captures and swaps the wallpaper video
-LOOP_DIR="${HOME}/.local/share/iss-wallpaper/loops"
-SOCKET="/tmp/mpvpaper-socket"  # or /tmp/xwinwrap-mpv-socket
+set -euo pipefail
 
-inotifywait -m -e close_write --format '%w%f' "$LOOP_DIR" | while read -r filepath; do
-    [[ "$filepath" == *.mp4 ]] || continue
-    sleep 0.5
-    echo "{\"command\":[\"loadfile\",\"$filepath\",\"replace\"]}" | socat - "$SOCKET" 2>/dev/null
+LOOP_DIR="${HOME}/.local/share/iss-wallpaper/loops"
+SOCKET_DIR="${XDG_RUNTIME_DIR:-${HOME}/.cache/iss-wallpaper}"
+mkdir -p "$SOCKET_DIR"
+chmod 700 "$SOCKET_DIR"
+SOCKET="${SOCKET_DIR}/mpv.sock"
+
+# Watch moved_to (not close_write) because iss-capture-loop.sh encodes to
+# *.tmp.mp4 and atomically renames into loop_a.mp4 / loop_b.mp4.
+inotifywait -m -e moved_to --format '%w%f' "$LOOP_DIR" | while IFS= read -r filepath; do
+    base="$(basename "$filepath")"
+    [[ "$base" == *.tmp.mp4 ]] && continue
+    [[ "$base" == loop_[ab].mp4 ]] || continue
+    jq -cn --arg f "$filepath" '{"command":["loadfile",$f,"replace"]}' \
+        | socat - "$SOCKET" 2>/dev/null || true
 done
 ```
 
@@ -263,8 +276,8 @@ After=graphical-session.target
 
 [Service]
 Type=simple
-# Wayland (mpvpaper) — adjust for X11 if needed
-ExecStart=/usr/local/bin/mpvpaper -p -o "--loop --no-audio --panscan=1 --hwdec=auto --input-ipc-server=/tmp/mpvpaper-socket" '*' %h/.local/share/iss-wallpaper/loops/loop_a.mp4
+# Wayland (mpvpaper) — adjust for X11 if needed (%t expands to user-private $XDG_RUNTIME_DIR)
+ExecStart=/usr/local/bin/mpvpaper -p -o "--loop --no-audio --panscan=1 --hwdec=auto --input-ipc-server=%t/mpv.sock" '*' %h/.local/share/iss-wallpaper/loops/loop_a.mp4
 Restart=on-failure
 RestartSec=5
 
@@ -356,7 +369,8 @@ Save the following as `%USERPROFILE%\.local\bin\iss-capture-loop.ps1`:
 ```powershell
 $ErrorActionPreference = "Stop"
 
-$YOUTUBE_ID = "aB1yRz0HhdY"
+$YOUTUBE_ID = if ($env:ISS_YOUTUBE_ID) { $env:ISS_YOUTUBE_ID } else { "ROboUHfPUrU" }
+$YOUTUBE_URL = if ($env:ISS_YOUTUBE_URL) { $env:ISS_YOUTUBE_URL } else { "https://www.youtube.com/watch?v=$YOUTUBE_ID" }
 $CACHE_DIR = "$env:USERPROFILE\.local\share\iss-wallpaper"
 $LOOP_DIR = "$CACHE_DIR\loops"
 $STREAM_URL_CACHE = "$CACHE_DIR\stream_url"
@@ -386,7 +400,7 @@ function Get-StreamUrl {
             return (Get-Content $STREAM_URL_CACHE -Raw).Trim()
         }
     }
-    $url = & yt-dlp -f "best[height<=1080]" -g "https://www.youtube.com/watch?v=$YOUTUBE_ID" 2>$null |
+    $url = & yt-dlp --no-warnings --socket-timeout 15 -f "bv*[height<=1080]/b[height<=1080]/best" -g "$YOUTUBE_URL" 2>$null |
         Select-Object -First 1
     if ($url) {
         Set-Content -Path $STREAM_URL_CACHE -Value $url -NoNewline
@@ -586,7 +600,15 @@ winget uninstall rocksdanister.LivelyWallpaper
 YouTube capture. It is **off** unless a TypeSafe AI key is set, either as
 `TYPESAFE_API_KEY` in the environment or in
 `~/.local/share/space-wallpaper/typesafe_api_key` (launchd jobs don't see your
-shell environment). `JEV_MODEL` overrides the model (default `jev-latest`).
+shell environment). Restrict key file permissions so other local accounts cannot
+read it (`space-jev.sh` also checks and tightens permissions automatically, and
+passes the Bearer header via `curl -K -` stdin rather than command-line args):
+
+```bash
+chmod 600 ~/.local/share/space-wallpaper/typesafe_api_key
+```
+
+`JEV_MODEL` overrides the model (default `jev-latest`).
 
 When on, each encoded 30 s loop has 3 frames (1 s, 15 s, 29 s, 640x360) sent to
 Jev, which answers: what the capture shows (live Earth view, slate, interior,
@@ -606,21 +628,29 @@ Thresholds live at the top of `space/space-jev.sh`.
 
 ## Configuration
 
-Edit the capture script to change:
+Edit the capture script (or set `ISS_YOUTUBE_ID` / `ISS_YOUTUBE_URL` in the environment) to change:
 
 | Variable | Default | Description |
 |---|---|---|
-| `YOUTUBE_ID` | `aB1yRz0HhdY` | NASA ISS HD stream video ID |
+| `YOUTUBE_ID` (`ISS_YOUTUBE_ID`) | `ROboUHfPUrU` | NASA ISS HD stream video ID |
+| `YOUTUBE_URL` (`ISS_YOUTUBE_URL`) | `https://www.youtube.com/watch?v=${YOUTUBE_ID}` | Full stream URL override |
 | `LOOP_DURATION` | `30` | Seconds per loop |
 | `BRIGHTNESS_THRESHOLD` | `20` | 0–255; below = too dark (night pass) |
 | `MAX_URL_AGE` | `18000` | Seconds before refreshing YouTube URL |
 
-On macOS, edit `ISSVideoWallpaper.swift` to change crossfade duration (`fadeSecs`, default 2.0 seconds). Recompile after changes:
+### Compiling the macOS Wallpaper Renderer from Source
+
+No precompiled macOS binaries are committed to this repository (including `space/space-video-wallpaper`). Always compile locally on macOS for your architecture (Apple Silicon or Intel) using Xcode Command Line Tools (`xcode-select --install`).
+
+Edit `ISSVideoWallpaper.swift` if you want to change the crossfade duration (`fadeSecs`, default `2.0` seconds) or the loop directory (`loopDir`), then compile cleanly with `swiftc -O`:
 
 ```bash
+# Standard ISS wallpaper renderer (reads ~/.local/share/iss-wallpaper/loops)
 swiftc -O -o ~/.local/bin/iss-video-wallpaper ISSVideoWallpaper.swift \
     -framework AppKit -framework AVFoundation -framework QuartzCore
 ```
+
+If you are building the `space/` renderer, compile from your Swift source targeting `~/.local/share/space-wallpaper/loops` into `~/.local/bin/space-video-wallpaper` with the same `swiftc -O` flags.
 
 ## Architecture
 
@@ -651,9 +681,10 @@ On Windows, `~/.local/` is `%USERPROFILE%\.local\`.
 
 The ISS orbits Earth every ~90 minutes. Each orbit has ~45 minutes of daylight and ~45 minutes of darkness. During night passes, the external camera shows a black screen. The brightness pre-check skips captures during these periods, keeping your wallpaper on the last good daylight view.
 
-If NASA's YouTube stream goes down or the video ID changes, update `YOUTUBE_ID` in the capture script. Current known IDs:
-- `aB1yRz0HhdY` — NASA ISS HD (720p, official)
+If NASA's YouTube stream goes down or the video ID changes, update `YOUTUBE_ID` in the capture script (or set `ISS_YOUTUBE_URL`). Current known IDs:
+- `ROboUHfPUrU` — NASA ISS HD (official)
 - `fO9e9jnhYK8` — Sen SpaceTV-1 4K
+- `tj4knR4r1UU` — afarTV ISS (NASA relay)
 
 ## License
 

@@ -32,11 +32,54 @@ HIGHLIGHT_DIR="${DATA_DIR}/highlights"
 JEV_SCENIC_FILE="${STATE_DIR}/current_scenic"
 JEV_LAST_SCENIC=""
 
+jev_file_mode() {
+    if stat --version >/dev/null 2>&1; then
+        stat -L -c %a "$1" 2>/dev/null || true
+    else
+        stat -L -f %Lp "$1" 2>/dev/null || true
+    fi
+}
+
+jev_log() {
+    if declare -F log >/dev/null 2>&1; then
+        log "$1"
+    else
+        printf '%s\n' "$1" >&2
+    fi
+}
+
 jev_key() {
-    if [ -n "${TYPESAFE_API_KEY:-}" ]; then echo "$TYPESAFE_API_KEY"; return 0; fi
+    if [ -n "${TYPESAFE_API_KEY:-}" ]; then printf '%s\n' "$TYPESAFE_API_KEY"; return 0; fi
     local f="${DATA_DIR}/typesafe_api_key"
-    [ -s "$f" ] && { tr -d '[:space:]' < "$f"; return 0; }
-    return 1
+    [ -s "$f" ] || return 1
+    local mode
+    mode=$(jev_file_mode "$f")
+    if [[ "$mode" =~ ^[0-7]+$ ]] && (( (8#$mode & 8#077) != 0 )); then
+        jev_log "WARN: jev: ${f} has permissions ${mode} (accessible by group/others); tightening to 0600"
+        if ! chmod 600 "$f" 2>/dev/null; then
+            jev_log "ERROR: jev: could not tighten permissions on ${f} (run: chmod 600 ${f}); refusing to read key"
+            return 1
+        fi
+        mode=$(jev_file_mode "$f")
+        if ! [[ "$mode" =~ ^[0-7]+$ ]] || (( (8#$mode & 8#077) != 0 )); then
+            jev_log "ERROR: jev: ${f} still has unsafe permissions (${mode:-unknown}); refusing to read key"
+            return 1
+        fi
+    fi
+    tr -d '[:space:]' < "$f"
+    return 0
+}
+
+# Format an Authorization header for `curl -K -` (stdin) so the API key never
+# appears in curl's argv (visible via ps) and is never written to a temp file.
+jev_curl_auth_config() {
+    local k="$1"
+    k="${k//$'\r'/}"
+    k="${k//$'\n'/}"
+    [ -n "$k" ] || return 1
+    k="${k//\\/\\\\}"
+    k="${k//\"/\\\"}"
+    printf 'header = "Authorization: Bearer %s"\n' "$k"
 }
 
 jev_enabled() { jev_key >/dev/null 2>&1; }
@@ -98,32 +141,35 @@ PY
 
 # Pure decision: reads a Jev response on stdin, prints accept|reject|error.
 jev_decide() {
-    python3 -c "
+    python3 -c '
 import json, sys
 try:
+    live_min = float(sys.argv[1])
+    same_min = float(sys.argv[2])
+    earth_min = float(sys.argv[3])
     r = json.load(sys.stdin)
-    a = r.get('answers', r)
-    fk = a['frame_kind']
-    kind = fk['choice']
-    p_live = float((fk.get('probabilities') or {}).get('live_exterior', 1.0 if kind == 'live_exterior' else 0.0))
-    same = float(a['same_scene_all_frames']['noul'])
-    earth = float(a['earth_surface_visible']['noul'])
+    a = r.get("answers", r)
+    fk = a["frame_kind"]
+    kind = fk["choice"]
+    p_live = float((fk.get("probabilities") or {}).get("live_exterior", 1.0 if kind == "live_exterior" else 0.0))
+    same = float(a["same_scene_all_frames"]["noul"])
+    earth = float(a["earth_surface_visible"]["noul"])
 except Exception:
-    print('error'); sys.exit(0)
+    print("error"); sys.exit(0)
 try:
-    scenic = '%.2f' % float(a['scenic']['score'])
+    scenic = "%.2f" % float(a["scenic"]["score"])
 except Exception:
-    scenic = ''
-ok = kind == 'live_exterior' and p_live >= ${JEV_LIVE_MIN} and same >= ${JEV_SAME_SCENE_MIN} and earth >= ${JEV_EARTH_MIN}
-print(('accept ' + scenic).strip() if ok else 'reject %s live=%.2f same=%.2f earth=%.2f' % (kind, p_live, same, earth))
-"
+    scenic = ""
+ok = kind == "live_exterior" and p_live >= live_min and same >= same_min and earth >= earth_min
+print(("accept " + scenic).strip() if ok else "reject %s live=%.2f same=%.2f earth=%.2f" % (kind, p_live, same, earth))
+' "$JEV_LIVE_MIN" "$JEV_SAME_SCENE_MIN" "$JEV_EARTH_MIN"
 }
 
 jev_gate() {
     local video="$1" key
     key=$(jev_key 2>/dev/null) || return 0   # off: today's behaviour
 
-    local d; d=$(mktemp -d "${STATE_DIR}/jev.XXXXXX") || return 0
+    local d; d=$(umask 077; mktemp -d "${STATE_DIR}/jev.XXXXXX") || return 0
     local t i=1
     for t in 1 15 29; do
         run_timeout 20 ffmpeg -ss "$t" -i "$video" -vframes 1 -vf "scale=640:360" \
@@ -135,12 +181,13 @@ jev_gate() {
         rm -rf "$d"; return 0
     fi
 
-    jev_build_request "${d}/f1.jpg" "${d}/f2.jpg" "${d}/f3.jpg" "${SRC_NAME:-$SRC_ID}" \
-        > "${d}/req.json" 2>/dev/null || { rm -rf "$d"; return 0; }
+    ( umask 077; jev_build_request "${d}/f1.jpg" "${d}/f2.jpg" "${d}/f3.jpg" "${SRC_NAME:-$SRC_ID}" \
+        > "${d}/req.json" ) 2>/dev/null || { rm -rf "$d"; return 0; }
 
     local http
-    http=$(curl -sS --max-time "$JEV_TIMEOUT" -o "${d}/resp.json" -w '%{http_code}' \
-        -H "Authorization: Bearer ${key}" \
+    http=$(umask 077; jev_curl_auth_config "$key" | curl -sS --connect-timeout 15 --max-time "$JEV_TIMEOUT" \
+        -o "${d}/resp.json" -w '%{http_code}' \
+        -K - \
         -H "Content-Type: application/json" \
         -H "TypeSafe-Danger-Zone-Images: true" \
         --data-binary "@${d}/req.json" "$JEV_URL" 2>/dev/null) || http=""

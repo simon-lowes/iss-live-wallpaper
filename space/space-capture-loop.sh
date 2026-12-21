@@ -13,7 +13,7 @@
 set -euo pipefail
 
 LOG_TAG="capture"
-SELF_DIR="$(cd "$(dirname "$0")" && pwd)"
+SELF_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=space-sources.conf
 source "${SELF_DIR}/space-sources.conf"
 # shellcheck source=space-common.sh
@@ -23,9 +23,12 @@ source "${SELF_DIR}/space-jev.sh"
 
 LOOP_DURATION=30
 BRIGHTNESS_THRESHOLD=20
-MAX_URL_AGE=18000        # re-resolve a YouTube stream URL after 5 hours
-MAX_NEW_FRAMES_PER_RUN=6 # bound per-cycle work so a cold start can't overrun
-MIN_FRAMES_TO_BUILD=10   # don't show a stuttery 3-frame loop on first run
+MAX_URL_AGE=18000             # re-resolve a YouTube stream URL after 5 hours
+MAX_NEW_FRAMES_PER_RUN=6      # bound per-cycle work so a cold start can't overrun
+MAX_FETCH_ATTEMPTS_PER_RUN=12 # cap total attempts (including failures) per run
+MAX_CONSECUTIVE_FETCH_FAILS=3 # abort early on upstream outage so failover triggers
+CURL_CONNECT_TIMEOUT=15       # seconds before aborting stalled TCP/TLS connect
+MIN_FRAMES_TO_BUILD=10        # don't show a stuttery 3-frame loop on first run
 
 # Padded to 16:9. Full-disk satellite images are square, and the renderer uses
 # .resizeAspectFill — without padding it would scale the square to screen width
@@ -160,7 +163,8 @@ BLACK_CRUSH="lutrgb=r='if(lt(val,20),0,val)':g='if(lt(val,20),0,val)':b='if(lt(v
 # $3 is an optional filter chain applied first; it must end with a comma.
 ingest_frame() {
     local url="$1" dest="$2" pre="${3:-}" raw="${2}.raw"
-    curl -sS -L --max-time 60 -o "$raw" "$url" 2>/dev/null || { rm -f "$raw"; return 1; }
+    curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 60 -o "$raw" "$url" 2>/dev/null \
+        || { rm -f "$raw"; return 1; }
     [ -s "$raw" ] || { rm -f "$raw"; return 1; }
     if run_timeout 60 ffmpeg -i "$raw" \
         -vf "${pre}${BLACK_CRUSH}scale=-2:${DISK_H},pad=${PAD_W}:${PAD_H}:(ow-iw)/2:(oh-ih)/2:black" \
@@ -175,7 +179,7 @@ fetch_goes() {
     local sat="$SRC_ARG" dir="$1"
     local base="https://cdn.star.nesdis.noaa.gov/${sat}/ABI/FD/GEOCOLOR"
     local names
-    names=$(curl -sS --max-time 60 "${base}/" 2>/dev/null \
+    names=$(curl -fsS --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 60 "${base}/" 2>/dev/null \
         | grep -oE "[0-9]{11}_${sat}-ABI-FD-GEOCOLOR-1808x1808\.jpg" \
         | sort -u | tail -n "$SRC_FRAMES") || return 1
     [ -z "$names" ] && return 1
@@ -183,16 +187,28 @@ fetch_goes() {
     # Newest first, so a cold start shows the last couple of hours rather than
     # spending several cycles working forward from a 10-hour-old frame. The
     # build step sorts by key regardless, so playback order is unaffected.
-    local added=0 n key
+    local added=0 attempted=0 consec_fail=0 n key
     for n in $(echo "$names" | sort -r); do
         [ "$added" -ge "$MAX_NEW_FRAMES_PER_RUN" ] && break
+        [ "$attempted" -ge "$MAX_FETCH_ATTEMPTS_PER_RUN" ] && break
         key="${n%%_*}"
         [ -f "${dir}/${key}.jpg" ] && continue
+        attempted=$((attempted + 1))
         if ingest_frame "${base}/${n}" "${dir}/${key}.jpg" "$GOES_DEBRAND"; then
             added=$((added + 1))
+            consec_fail=0
+        else
+            consec_fail=$((consec_fail + 1))
+            if [ "$consec_fail" -ge "$MAX_CONSECUTIVE_FETCH_FAILS" ]; then
+                log "WARN: ${SRC_ID}: aborting fetch after ${consec_fail} consecutive failures"
+                break
+            fi
         fi
     done
     log "INFO: ${SRC_ID}: ${added} new frame(s)"
+    if [ "$attempted" -gt 0 ] && [ "$added" -eq 0 ]; then
+        return 1
+    fi
     return 0
 }
 
@@ -202,39 +218,55 @@ fetch_himawari() {
     local dir="$1" zoom="$SRC_ARG"
     local base="https://himawari8.nict.go.jp/img/D531106/${zoom}/550"
     local stamps
-    stamps=$(python3 -c "
-import datetime
+    stamps=$(python3 -c '
+import datetime, sys
 # NICT lags roughly 20-30 min behind real time; start 40 min back to be safe.
+n_frames = int(sys.argv[1])
 t = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=40)
 t = t.replace(minute=(t.minute // 10) * 10, second=0, microsecond=0)
-for i in range($SRC_FRAMES):
-    print((t - datetime.timedelta(minutes=10 * i)).strftime('%Y%m%d%H%M'))
-") || return 1
+for i in range(n_frames):
+    print((t - datetime.timedelta(minutes=10 * i)).strftime("%Y%m%d%H%M"))
+' "$SRC_FRAMES") || return 1
 
-    local added=0 s key y m d hm
+    local added=0 attempted=0 consec_fail=0 s key y m d hm
     for s in $stamps; do
         [ "$added" -ge "$MAX_NEW_FRAMES_PER_RUN" ] && break
+        [ "$attempted" -ge "$MAX_FETCH_ATTEMPTS_PER_RUN" ] && break
         key="$s"
         [ -f "${dir}/${key}.jpg" ] && continue
+        attempted=$((attempted + 1))
         y="${s:0:4}"; m="${s:4:2}"; d="${s:6:2}"; hm="${s:8:4}"
         local p="${base}/${y}/${m}/${d}/${hm}00"
         local t00="${dir}/.t00.png" t10="${dir}/.t10.png"
         local t01="${dir}/.t01.png" t11="${dir}/.t11.png"
-        if curl -sS -L --max-time 40 -o "$t00" "${p}_0_0.png" 2>/dev/null \
-        && curl -sS -L --max-time 40 -o "$t10" "${p}_1_0.png" 2>/dev/null \
-        && curl -sS -L --max-time 40 -o "$t01" "${p}_0_1.png" 2>/dev/null \
-        && curl -sS -L --max-time 40 -o "$t11" "${p}_1_1.png" 2>/dev/null \
-        && [ -s "$t00" ] && [ -s "$t11" ]; then
+        local ok=0
+        if curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 40 -o "$t00" "${p}_0_0.png" 2>/dev/null \
+        && curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 40 -o "$t10" "${p}_1_0.png" 2>/dev/null \
+        && curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 40 -o "$t01" "${p}_0_1.png" 2>/dev/null \
+        && curl -fsSL --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 40 -o "$t11" "${p}_1_1.png" 2>/dev/null \
+        && [ -s "$t00" ] && [ -s "$t10" ] && [ -s "$t01" ] && [ -s "$t11" ]; then
             if run_timeout 60 ffmpeg -i "$t00" -i "$t10" -i "$t01" -i "$t11" \
                 -filter_complex "[0][1]hstack[top];[2][3]hstack[bot];[top][bot]vstack,${BLACK_CRUSH}scale=-2:${DISK_H},pad=${PAD_W}:${PAD_H}:(ow-iw)/2:(oh-ih)/2:black" \
                 -q:v 3 "${dir}/${key}.jpg.tmp.jpg" -y 2>/dev/null; then
                 mv "${dir}/${key}.jpg.tmp.jpg" "${dir}/${key}.jpg"
                 added=$((added + 1))
+                consec_fail=0
+                ok=1
             fi
         fi
         rm -f "$t00" "$t10" "$t01" "$t11" "${dir}/${key}.jpg.tmp.jpg"
+        if [ "$ok" -eq 0 ]; then
+            consec_fail=$((consec_fail + 1))
+            if [ "$consec_fail" -ge "$MAX_CONSECUTIVE_FETCH_FAILS" ]; then
+                log "WARN: ${SRC_ID}: aborting fetch after ${consec_fail} consecutive failures"
+                break
+            fi
+        fi
     done
     log "INFO: ${SRC_ID}: ${added} new frame(s)"
+    if [ "$attempted" -gt 0 ] && [ "$added" -eq 0 ]; then
+        return 1
+    fi
     return 0
 }
 
@@ -242,27 +274,61 @@ for i in range($SRC_FRAMES):
 # days behind, so this is a recent Earth rotation rather than a live view.
 fetch_epic() {
     local dir="$1" kindarg="$SRC_ARG"
+    [[ "$kindarg" =~ ^[A-Za-z0-9_-]+$ ]] || return 1
     local meta
-    meta=$(curl -sS --max-time 60 "https://epic.gsfc.nasa.gov/api/${kindarg}" 2>/dev/null \
-        | python3 -c "
-import sys, json
+    meta=$(curl -fsS --connect-timeout "$CURL_CONNECT_TIMEOUT" --max-time 60 "https://epic.gsfc.nasa.gov/api/${kindarg}" 2>/dev/null \
+        | python3 -c '
+import json, re, sys
+kindarg = sys.argv[1]
+if not re.fullmatch(r"[A-Za-z0-9_-]+", kindarg):
+    sys.exit(1)
+img_re = re.compile(r"^[A-Za-z0-9_.-]+$")
+date_re = re.compile(r"^([0-9]{4})-([0-9]{2})-([0-9]{2})(?:$|[T ])")
 d = json.load(sys.stdin)
+if not isinstance(d, list):
+    sys.exit(1)
 for f in d:
-    y, m, dd = f['date'][:10].split('-')
-    print(f['image'], f'https://epic.gsfc.nasa.gov/archive/${kindarg}/{y}/{m}/{dd}/png/{f[\"image\"]}.png')
-") || return 1
+    if not isinstance(f, dict):
+        continue
+    img = f.get("image")
+    date_str = f.get("date")
+    if not isinstance(img, str) or not isinstance(date_str, str):
+        continue
+    if not img_re.fullmatch(img) or img in (".", "..") or ".." in img:
+        continue
+    m_date = date_re.match(date_str)
+    if not m_date:
+        continue
+    y, m, dd = m_date.groups()
+    print(img, f"https://epic.gsfc.nasa.gov/archive/{kindarg}/{y}/{m}/{dd}/png/{img}.png")
+' "$kindarg") || return 1
     [ -z "$meta" ] && return 1
 
-    local added=0
+    local added=0 attempted=0 consec_fail=0
     while read -r key url; do
         [ -z "$key" ] && continue
+        if ! [[ "$key" =~ ^[A-Za-z0-9_.-]+$ ]] || [ "$key" = "." ] || [[ "$key" == *..* ]]; then
+            continue
+        fi
         [ "$added" -ge "$MAX_NEW_FRAMES_PER_RUN" ] && break
+        [ "$attempted" -ge "$MAX_FETCH_ATTEMPTS_PER_RUN" ] && break
         [ -f "${dir}/${key}.jpg" ] && continue
+        attempted=$((attempted + 1))
         if ingest_frame "$url" "${dir}/${key}.jpg"; then
             added=$((added + 1))
+            consec_fail=0
+        else
+            consec_fail=$((consec_fail + 1))
+            if [ "$consec_fail" -ge "$MAX_CONSECUTIVE_FETCH_FAILS" ]; then
+                log "WARN: ${SRC_ID}: aborting fetch after ${consec_fail} consecutive failures"
+                break
+            fi
         fi
     done <<< "$meta"
     log "INFO: ${SRC_ID}: ${added} new frame(s)"
+    if [ "$attempted" -gt 0 ] && [ "$added" -eq 0 ]; then
+        return 1
+    fi
     return 0
 }
 
@@ -390,4 +456,6 @@ main() {
     esac
 }
 
-main
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+    main
+fi
