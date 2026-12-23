@@ -1,8 +1,100 @@
-# ISS Live Wallpaper
+# Live Webcam Wallpaper
 
-Live video from the International Space Station as your desktop wallpaper.
+The most beautiful live view on Earth right now, as your Mac's desktop wallpaper.
 
-Captures 30-second video loops from NASA's ISS HD live stream on YouTube, plays them as a seamless looping video wallpaper. During ISS night passes, the wallpaper freezes on the last good daylight frame.
+Forty-six public webcams, from Everest and Mount Fuji to Sydney Harbour, Pacific
+beaches, coral reefs and the northern lights. The wallpaper works out where the
+light is good at this moment, plays that camera live in YouTube's own embedded
+player, and moves on about every 20 minutes.
+
+(This began as an International Space Station wallpaper, which also runs on Linux
+and Windows. It is still here: see [the ISS version](#the-iss-version).)
+
+## Install
+
+You need macOS 14 or later and the Xcode Command Line Tools
+(`xcode-select --install`). Nothing else.
+
+```bash
+git clone <this-repo>
+cd iss-live-wallpaper
+./install.sh
+```
+
+This builds a small app and starts it at login. It replaces the older recorded-loop
+version, and turns off the `space/` wallpaper if that is running, because the two
+would draw over each other. `./uninstall.sh` removes everything.
+
+```bash
+webcam-wallpaper now     # where is this?
+webcam-wallpaper next    # show me somewhere else
+webcam-wallpaper list    # the cameras, best first
+webcam-wallpaper open    # watch the current one on YouTube
+webcam-wallpaper hide    # never show the current one again
+```
+
+The command is installed in `~/.local/bin`. The log is
+`~/.local/share/iss-wallpaper/webcam.log`.
+
+## How it chooses
+
+1. **Light.** The sun's position is calculated at every camera. Sunrise and
+   sunset rank highest, then daylight. Cities may also shine at dusk and night,
+   and aurora cameras appear when NOAA forecasts aurora above them.
+2. **Beauty and variety.** Each camera has a beauty rating and best months. A
+   place that has just been shown steps back for six hours, and two similar
+   scenes rarely follow each other.
+3. **Staying alive.** A stream that is blocked, ended or stuck is rested, for
+   longer each time, and the next one takes over. If five fail in a row, it waits
+   before trying again.
+
+Cameras live in `webcams.json`, one per line, with every field explained at the
+top. Re-run `install.sh` after editing it. How they were chosen:
+[docs/webcam-research.md](docs/webcam-research.md).
+
+## What to expect from YouTube's player
+
+- YouTube's title and logo appear for a few seconds at each change, and it may
+  show adverts. Its rules do not allow hiding, covering or cropping them.
+- Changes are cuts, not crossfades: only one player may run at a time.
+- It fits the picture to the screen, so most Macs show thin black bars.
+- It is silent, and pauses when windows completely cover the desktop or the
+  screen sleeps.
+- YouTube may ask some connections, such as VPNs, to "confirm you're not a bot". The
+  wallpaper cannot answer that; it waits and tries again.
+- It streams video whenever the desktop is visible, which uses data and battery.
+- The app cannot see the picture, so fog or an ugly caption is possible. Use
+  `hide`.
+- If a stream's owner restarts it, YouTube gives it a new id and that camera is
+  skipped until `webcams.json` is updated.
+
+It plays on the main display only.
+
+## Files
+
+| File | Purpose |
+|---|---|
+| `WebcamWallpaper.swift` | Mac app: a window behind the desktop icons |
+| `wallpaper.html`, `wallpaper.js` | The page inside it: choosing and playing |
+| `webcams.json` | The cameras |
+| `webcam-wallpaper` | The command |
+| `tests/` | `node --test tests/*.test.js` |
+| `space/` | A separate multi-source space wallpaper |
+
+---
+
+# The ISS version
+
+The original wallpaper records 30-second loops of an International Space Station
+stream with yt-dlp and ffmpeg. NASA's old stream (`ROboUHfPUrU`) has ended, so set
+`ISS_YOUTUBE_ID=fO9e9jnhYK8` (Sen's 4K camera, live on 2026-12-23).
+
+YouTube's [terms](https://www.youtube.com/static?template=terms) do not allow
+downloading without permission, with no exception for personal use, so running it is
+your decision.
+
+`install.sh` no longer installs this version on macOS. The macOS steps below apply
+to the last commit before the webcam version, `82bb7d9`.
 
 ## Platform Support
 

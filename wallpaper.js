@@ -1,0 +1,220 @@
+// Chooses the most beautiful live view on Earth right now and plays it in
+// YouTube's own embedded player. No page or Mac code here, so it can be tested
+// with Node: the player, clock and storage are passed in.
+'use strict'
+
+const DWELL = 20 * 60e3            // time on one view (up to double for a sunset)
+const REPEAT = 6 * 3600e3          // a view regains full appeal this long after showing
+const COOLDOWN = 15 * 60e3         // rest a broken stream; doubles each time it fails
+const COOLDOWN_MAX = 24 * 3600e3
+const START_LIMIT = 90e3           // no picture after this long (may include an advert)
+const STREAK = 5                   // this many failures in a row: not the cameras' fault
+const RETRY_WAIT = 5 * 60e3        // then wait, doubling up to an hour
+const RETRY_WAIT_MAX = 3600e3
+const MIN_SCORE = 0.15             // worse than this right now: not worth showing
+const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
+const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
+const AURORA_AGE = 30 * 60e3
+
+// How good each kind of light is, unless the camera says otherwise.
+const LIGHT = { day: 0.75, golden: 1.0, dusk: 0.35, night: 0.0 }
+
+const rad = d => d * Math.PI / 180
+const mod = (a, n) => ((a % n) + n) % n
+
+// Degrees of the sun above the horizon (accurate to well under 1 degree).
+function sunElevation (lat, lon, ts) {
+  const d = ts / 86400e3 - 10957.5                 // days since J2000
+  const g = rad(mod(357.529 + 0.98560028 * d, 360))
+  const ecl = rad(mod(280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g), 360))
+  const tilt = rad(23.439 - 0.00000036 * d)
+  const ra = Math.atan2(Math.cos(tilt) * Math.sin(ecl), Math.cos(ecl))
+  const dec = Math.asin(Math.sin(tilt) * Math.sin(ecl))
+  const sidereal = rad(mod(280.46062 + 360.98564737 * d + lon, 360))
+  return Math.asin(Math.sin(rad(lat)) * Math.sin(dec) +
+    Math.cos(rad(lat)) * Math.cos(dec) * Math.cos(sidereal - ra)) * 180 / Math.PI
+}
+
+function lightPhase (elevation) {
+  if (elevation > 8) return 'day'
+  if (elevation > -4) return 'golden'              // sunrise and sunset glow
+  if (elevation > -9) return 'dusk'                // blue hour
+  return 'night'
+}
+
+const phaseAt = (cam, ts) => lightPhase(sunElevation(cam.lat, cam.lon, ts))
+
+// NOAA's forecast as {"lat,lon": percent}, keeping only places with a real chance.
+function auroraCells (forecast) {
+  const cells = {}
+  for (const [lon, lat, p] of forecast.coordinates) if (p >= 5) cells[`${lat},${lon}`] = p
+  return cells
+}
+
+// Aurora is visible from some way south (or north) of where it is overhead.
+function auroraChance (cam, cells) {
+  let best = 0
+  for (let y = -3; y <= 3; y++) {
+    for (let x = -3; x <= 3; x++) {
+      best = Math.max(best, cells[`${Math.round(cam.lat) + y},${mod(Math.round(cam.lon) + x, 360)}`] || 0)
+    }
+  }
+  return best / 100
+}
+
+// How much we want this view right now, 0 to about 1.2. Without `state`, this is
+// the view on its own merits, ignoring what has been shown lately.
+function score (cam, ts, cells = {}, state = null) {
+  const phase = phaseAt(cam, ts)
+  let light = { ...LIGHT, ...cam.light }[phase]
+  if (cam.aurora && phase === 'night') light = Math.max(light, Math.min(1.2, 2.5 * auroraChance(cam, cells)))
+  let s = cam.beauty / 10 * light
+  if (cam.months && !cam.months.includes(new Date(ts).getUTCMonth() + 1)) s *= 0.5
+  if (!state) return s
+  const shown = state.shown[cam.id]
+  if (shown !== undefined) s *= 0.15 + 0.85 * Math.min(1, Math.max(0, ts - shown) / REPEAT)
+  if (cam.kind === state.lastKind) s *= 0.8        // variety
+  return s
+}
+
+function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {} }) {
+  state = { shown: {}, cooldown: {}, fails: {}, ...state }
+  let cells = {}
+  let current = null                               // the camera loaded in the player
+  let asked = 0                                    // when we last saw it play, or loaded it
+  let playing = false
+  let visible = true
+  let hiddenAt = 0
+  let resting = 0                                  // no attempts until this time
+  let retryWait = RETRY_WAIT
+  let starting = true
+  let failed = []                                  // cameras that failed in a row
+
+  const ranked = () => cams
+    .filter(c => !hidden.includes(c.id) && !((state.cooldown[c.id] || 0) > now()))
+    .map(c => [score(c, now(), cells, state), c])
+    .sort((a, b) => b[0] - a[0])
+
+  const report = () => save(state, current && playing ? current : null, ranked())
+
+  function load (cam) {
+    current = cam
+    playing = false
+    asked = now()
+    player.loadVideoById(cam.youtube)
+  }
+
+  function choose () {
+    if (!visible) return
+    // A little chance keeps the days from repeating.
+    const [best] = ranked()
+      .filter(([s, c]) => s >= MIN_SCORE && c !== current)
+      .map(([s, c]) => [s * (0.85 + 0.3 * random()), c])
+      .sort((a, b) => b[0] - a[0])
+    if (best) load(best[1])
+    else if (current && playing) state.since = now()   // nothing better: stay put
+    else resting = now() + RETRY_WAIT
+  }
+
+  function fail (why) {
+    if (!current) return
+    const id = current.id
+    const n = state.fails[id] = (state.fails[id] || 0) + 1
+    const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
+    state.cooldown[id] = now() + wait
+    log(`SKIP: ${id}: ${why}; resting it for ${wait / 60e3} min`)
+    failed.push(id)
+    current = null
+    playing = false
+    if (failed.length >= STREAK) {
+      // Our connection is down, or YouTube is refusing this address ("confirm
+      // you're not a bot"). Trying every camera would not help either.
+      for (const f of failed) { state.fails[f]--; state.cooldown[f] = now() + COOLDOWN }
+      failed = []
+      resting = now() + retryWait
+      log(`WARN: ${STREAK} cameras failed in a row; trying again in ${retryWait / 60e3} min`)
+      retryWait = Math.min(RETRY_WAIT_MAX, retryWait * 2)
+    } else choose()
+    report()
+  }
+
+  return {
+    // Call this every few seconds.
+    tick () {
+      if (!visible || now() < resting) return
+      if (!current) {
+        const last = cams.find(c => c.id === state.current)   // carry on after a restart
+        const carryOn = starting && last && !hidden.includes(last.id) && now() - state.since < DWELL
+        starting = false
+        return carryOn ? load(last) : choose()
+      }
+      if (!playing) {
+        if (now() - asked > START_LIMIT) fail('no picture')
+        return
+      }
+      const age = now() - state.since
+      const phase = phaseAt(current, now())
+      const usable = score(current, now(), cells) >= MIN_SCORE
+      // Stay for the whole sunset; leave early if the light has gone.
+      const limit = phase === 'golden' && state.phase === 'golden' ? 2 * DWELL : DWELL
+      if (!usable || age >= limit) { choose(); report() }
+    },
+
+    // YouTube's onStateChange. `video` is its getVideoData().
+    onState (code, video = {}) {
+      if (!current || (video.video_id && video.video_id !== current.youtube)) return
+      if (code === 0) return fail('stream ended')
+      if (code === 3 || code === -1) {             // buffering: start the clock
+        if (playing) { playing = false; asked = now() }
+        return
+      }
+      if (code !== 1) return
+      // A finished stream lives on as an ordinary recording. isLive is not in
+      // YouTube's documentation, so only a clear "false" counts.
+      if (video.isLive === false && video.author) return fail('no longer live')
+      const arrived = state.current !== current.id || !(now() - state.since < 2 * DWELL)
+      playing = true
+      failed = []
+      retryWait = RETRY_WAIT
+      delete state.fails[current.id]
+      state.shown[current.id] = now()
+      if (arrived) {
+        Object.assign(state, { current: current.id, since: now(), phase: phaseAt(current, now()), lastKind: current.kind })
+        log(`NOW: ${current.name}`)
+      }
+      report()
+      if (!visible) player.pauseVideo()
+    },
+
+    // YouTube's onError: 100 gone, 101/150 embedding refused, 2/5 cannot play.
+    onError (code) {
+      if (code === 153) {                          // YouTube did not get our identity
+        resting = now() + RETRY_WAIT
+        current = null
+        return log('ERROR: YouTube error 153 (app identity missing)')
+      }
+      fail(`YouTube error ${code}`)
+    },
+
+    // YouTube does not allow playing out of sight, and it would waste power.
+    setVisible (v) {
+      if (v === visible) return
+      visible = v
+      if (!v) { hiddenAt = now(); return player.pauseVideo() }
+      const away = now() - hiddenAt
+      asked = now()
+      if (!current) choose()
+      else if (away < RELOAD_AFTER) player.playVideo()
+      else if (now() - state.since >= DWELL || score(current, now(), cells) < MIN_SCORE) choose()
+      else load(current)                           // rejoin at the live moment
+    },
+
+    next (nowHidden = hidden) { hidden = nowHidden; resting = 0; choose(); report() },
+    setAurora (forecast) { cells = auroraCells(forecast) },
+    ranked
+  }
+}
+
+if (typeof module !== 'undefined') {
+  module.exports = { sunElevation, lightPhase, auroraCells, auroraChance, score, createWallpaper, MIN_SCORE }
+}
