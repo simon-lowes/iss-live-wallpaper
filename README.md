@@ -45,7 +45,8 @@ The command is installed in `~/.local/bin`. The log is
    place that has just been shown steps back for six hours, and two similar
    scenes rarely follow each other.
 3. **Staying alive.** A stream that is blocked, ended or stuck is rested, for
-   longer each time, and the next one takes over.
+   longer each time, and the next one takes over. If five fail in a row, it waits
+   before trying again.
 
 Cameras live in `webcams.json`, one per line, with every field explained at the
 top. Re-run `install.sh` after editing it. How they were chosen:
@@ -59,6 +60,8 @@ top. Re-run `install.sh` after editing it. How they were chosen:
 - It fits the picture to the screen, so most Macs show thin black bars.
 - It is silent, and pauses when windows completely cover the desktop or the
   screen sleeps.
+- YouTube may ask some connections, such as VPNs, to "confirm you're not a bot". The
+  wallpaper cannot answer that; it waits and tries again.
 - It streams video whenever the desktop is visible, which uses data and battery.
 - The app cannot see the picture, so fog or an ugly caption is possible. Use
   `hide`.

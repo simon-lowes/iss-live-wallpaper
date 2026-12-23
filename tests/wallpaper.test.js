@@ -111,16 +111,28 @@ test('late events from the previous stream are ignored', () => {
   assert.equal(t.calls.length, n)
 })
 
-test('losing our own connection does not punish the cameras', () => {
+test('when everything fails, it backs off instead of trying every camera', () => {
+  const t = setup({ cams: Array.from({ length: 40 }, (_, i) => cam(i)) })
+  t.w.tick()
+  for (let i = 0; i < 20; i++) t.w.onError(150)
+  assert.equal(t.calls.length, 5)
+  assert.ok(Object.values(t.saved.state.fails).every(n => n === 0))
+  t.wait(4 * MIN)
+  assert.equal(t.calls.length, 5)
+  t.wait(MIN)
+  assert.equal(t.calls.length, 6)
+  for (let i = 0; i < 5; i++) t.w.onError(150)
+  t.wait(9 * MIN) // the wait doubles
+  assert.equal(t.calls.length, 10)
+  t.wait(MIN)
+  assert.equal(t.calls.length, 11)
+})
+
+test('silent cameras count as failures too', () => {
   const t = setup()
   t.w.tick()
-  for (let i = 0; i < 3; i++) t.wait(2 * MIN)
-  assert.deepEqual(t.saved.state.cooldown, {})
-  const n = t.calls.length
-  t.wait(MIN) // resting
-  assert.equal(t.calls.length, n)
-  t.wait(5 * MIN)
-  assert.equal(t.calls.length, n + 1)
+  t.wait(2 * MIN)
+  assert.equal(t.last(), 'loadVideoById vid2')
 })
 
 test('a stream that stalls while playing is replaced', () => {

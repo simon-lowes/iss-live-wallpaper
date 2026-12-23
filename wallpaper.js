@@ -8,7 +8,9 @@ const REPEAT = 6 * 3600e3          // a view regains full appeal this long after
 const COOLDOWN = 15 * 60e3         // rest a broken stream; doubles each time it fails
 const COOLDOWN_MAX = 24 * 3600e3
 const START_LIMIT = 90e3           // no picture after this long (may include an advert)
-const RETRY_WAIT = 5 * 60e3        // several timeouts in a row: probably our connection
+const STREAK = 5                   // this many failures in a row: not the cameras' fault
+const RETRY_WAIT = 5 * 60e3        // then wait, doubling up to an hour
+const RETRY_WAIT_MAX = 3600e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -83,9 +85,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let playing = false
   let visible = true
   let hiddenAt = 0
-  let resting = 0                                  // our own connection looks broken
+  let resting = 0                                  // no attempts until this time
+  let retryWait = RETRY_WAIT
   let starting = true
-  let timeouts = []                                // cameras that timed out in a row
+  let failed = []                                  // cameras that failed in a row
 
   const ranked = () => cams
     .filter(c => !hidden.includes(c.id) && !((state.cooldown[c.id] || 0) > now()))
@@ -113,22 +116,24 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     else resting = now() + RETRY_WAIT
   }
 
-  function fail (why, timedOut = false) {
+  function fail (why) {
     if (!current) return
     const id = current.id
     const n = state.fails[id] = (state.fails[id] || 0) + 1
     const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
     state.cooldown[id] = now() + wait
     log(`SKIP: ${id}: ${why}; resting it for ${wait / 60e3} min`)
-    timeouts = timedOut ? [...timeouts, id] : []
+    failed.push(id)
     current = null
     playing = false
-    if (timeouts.length >= 3) {
-      // Three silent cameras in a row is our network, not theirs: forgive them.
-      for (const t of timeouts) { delete state.cooldown[t]; delete state.fails[t] }
-      timeouts = []
-      resting = now() + RETRY_WAIT
-      log('WARN: nothing is loading; trying again in 5 min')
+    if (failed.length >= STREAK) {
+      // Our connection is down, or YouTube is refusing this address ("confirm
+      // you're not a bot"). Trying every camera would not help either.
+      for (const f of failed) { state.fails[f]--; state.cooldown[f] = now() + COOLDOWN }
+      failed = []
+      resting = now() + retryWait
+      log(`WARN: ${STREAK} cameras failed in a row; trying again in ${retryWait / 60e3} min`)
+      retryWait = Math.min(RETRY_WAIT_MAX, retryWait * 2)
     } else choose()
     report()
   }
@@ -144,7 +149,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         return carryOn ? load(last) : choose()
       }
       if (!playing) {
-        if (now() - asked > START_LIMIT) fail('no picture', true)
+        if (now() - asked > START_LIMIT) fail('no picture')
         return
       }
       const age = now() - state.since
@@ -169,7 +174,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (video.isLive === false && video.author) return fail('no longer live')
       const arrived = state.current !== current.id || !(now() - state.since < 2 * DWELL)
       playing = true
-      timeouts = []
+      failed = []
+      retryWait = RETRY_WAIT
       delete state.fails[current.id]
       state.shown[current.id] = now()
       if (arrived) {

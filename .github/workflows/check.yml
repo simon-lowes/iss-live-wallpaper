@@ -13,11 +13,12 @@ jobs:
       - uses: actions/checkout@v4
       - run: node --test tests/*.test.js
       - run: ./install.sh
+      # YouTube refuses to play video to GitHub's machines, so playback is not checked.
       - name: The app starts and loads YouTube's player
         run: |
           log=~/.local/share/iss-wallpaper/webcam.log
           for i in $(seq 60); do grep -q 'player ready' "$log" 2>/dev/null && break; sleep 1; done
-          sleep 45
+          sleep 15
           cat "$log"
           ~/.local/bin/webcam-wallpaper now
           screencapture -x desktop.png || true
