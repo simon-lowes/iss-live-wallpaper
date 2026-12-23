@@ -1,15 +1,53 @@
-# ISS Live Wallpaper
+# Live Webcam Wallpaper
 
-Live video from the International Space Station as your desktop wallpaper.
+The most beautiful live view on Earth right now, as your moving desktop wallpaper.
 
-Captures 30-second video loops from NASA's ISS HD live stream on YouTube, plays them as a seamless looping video wallpaper. During ISS night passes, the wallpaper freezes on the last good daylight frame.
+Fifty public webcams, from Everest and Mount Fuji to Sydney Harbour, Pacific
+beaches, coral reefs and the northern lights. The wallpaper works out where the
+light is good at this moment, checks the picture, and crossfades between places
+about every 20 minutes.
+
+(This began as an International Space Station wallpaper. That NASA stream has
+ended; the old script is still here, see [the ISS version](#the-iss-version).)
+
+> **YouTube's terms.** Most of these cameras stream on YouTube, whose
+> [terms](https://www.youtube.com/static?template=terms) do not allow downloading
+> or automated access without permission, with no exception for personal use.
+> This app records short loops with yt-dlp, so running it is your decision. Keep
+> it personal, and do not redistribute the footage.
+
+## How it chooses
+
+1. **Light.** The sun's position is calculated at every camera. Sunrise and
+   sunset rank highest, then daylight. Cities may also shine at dusk and night,
+   and aurora cameras appear when NOAA forecasts aurora above them.
+2. **Beauty and variety.** Each camera has a beauty rating and best months. A
+   place that has just been shown steps back for six hours, and two similar
+   scenes rarely follow each other.
+3. **The picture itself.** Black, foggy, washed-out, frozen and "please stand
+   by" pictures are rejected before they reach the screen.
+4. **Staying alive.** A broken camera is rested and the next one takes over. If a
+   stream gets a new YouTube id, it is found again by channel and title. If
+   everything fails, the last good view stays up.
+
+```bash
+webcam-wallpaper now     # where is this?
+webcam-wallpaper next    # show me somewhere else
+webcam-wallpaper list    # every camera, ranked for right now
+```
+
+(On macOS the command is installed in `~/.local/bin`.) Cameras live in
+`webcams.json`, one per line, with every field explained at the top. The
+installed copy is `~/.local/share/iss-wallpaper/app/webcams.json`; re-running
+`install.sh` replaces it. `WEBCAM_DWELL_SECS` changes how long each view stays.
+How the cameras were chosen: [docs/webcam-research.md](docs/webcam-research.md).
 
 ## Platform Support
 
 | | macOS | Linux | Windows |
 |---|---|---|---|
 | **Wallpaper player** | Custom Swift app (AVPlayerLayer) | mpvpaper (Wayland) / xwinwrap + mpv (X11) | Lively Wallpaper |
-| **Capture script** | Bash (native) | Bash (native) | PowerShell (native) or Bash (WSL) |
+| **Webcam engine** | Python (built in) | Python 3.9+ | Not yet: ISS version only |
 | **Auto-start** | launchd | systemd user services | Task Scheduler + Lively auto-start |
 | **HW encoding** | VideoToolbox | VAAPI / NVENC | NVENC / AMF / QSV |
 | **Crossfade** | 2s smooth crossfade | Hard cut (mpv limitation) | Hard cut (Lively limitation) |
@@ -17,23 +55,11 @@ Captures 30-second video loops from NASA's ISS HD live stream on YouTube, plays 
 
 ## How It Works
 
-```
-┌─────────────────────┐     ┌──────────────────────────┐
-│  Capture Script      │     │  Wallpaper Player         │
-│  (runs every 45s)    │     │  (always running)         │
-│                      │     │                           │
-│  1. yt-dlp → HLS URL │     │  Plays loop video at      │
-│  2. Brightness check │     │  desktop level, detects    │
-│  3. ffmpeg → 30s MP4 │────▶│  new files and swaps.     │
-│  4. Write loop_a/b   │     │                           │
-└─────────────────────┘     └──────────────────────────┘
-```
-
-**A/B swap pattern:** Two loop files (`loop_a.mp4` / `loop_b.mp4`) alternate. The capture script writes to whichever is older; the player detects the change and switches. Only two files ever exist on disk (~15MB peak).
-
-**Night pass detection:** Before each 30-second capture, a single frame is grabbed and its average brightness measured (0–255). If below threshold (default 20), the capture is skipped and the current loop keeps playing.
-
-**Stream URL caching:** YouTube HLS URLs are valid ~6 hours. The URL is cached and only refreshed when it expires or ffmpeg fails.
+Every 45 seconds the engine records a 30-second loop from the current camera and
+writes it over the older of `loop_a.mp4` / `loop_b.mp4`. The player notices the
+new file and crossfades to it, so only two loops ever exist on disk. Streams are
+saved at their original quality without re-encoding, unless a logo or clock has
+to be cropped off.
 
 ---
 
@@ -61,7 +87,9 @@ The installer:
 3. Installs scripts to `~/.local/bin/`
 4. Creates and loads LaunchAgents (auto-start on login)
 
-The first video loop takes ~30 seconds to capture. Your desktop will be black until then.
+The first view takes about a minute. Your desktop will be black until then. If the
+`space/` wallpaper is running, the installer turns it off, because the two would
+draw over each other.
 
 ### Uninstall
 
@@ -89,14 +117,14 @@ launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simonlowes.iss-video
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.simonlowes.iss-capture-loop.plist
 
 # Force immediate capture
-~/.local/bin/iss-capture-loop.sh
+~/.local/bin/webcam-wallpaper
 ```
 
 ---
 
 ## Linux
 
-The capture script works on Linux with minor modifications (`stat` syntax and hardware encoder). The wallpaper player depends on whether you're running Wayland or X11.
+The webcam engine runs unchanged on Linux: keep `webcam_wallpaper.py` and `webcams.json` in the same folder. It writes the same loop files as the ISS script, so the player and watcher below work with either. The player depends on whether you're running Wayland or X11.
 
 ### Prerequisites
 
@@ -218,7 +246,7 @@ inotifywait -m -e moved_to --format '%w%f' "$LOOP_DIR" | while IFS= read -r file
 done
 ```
 
-### Capture Script Changes
+### ISS Capture Script Changes (not needed for webcams)
 
 The macOS capture script needs two small changes for Linux:
 
@@ -249,7 +277,8 @@ Wants=network-online.target
 
 [Service]
 Type=oneshot
-ExecStart=%h/.local/bin/iss-capture-loop.sh
+# Adjust to wherever you cloned this repository
+ExecStart=/usr/bin/python3 %h/iss-live-wallpaper/webcam_wallpaper.py
 ```
 
 **`iss-capture.timer`** — runs the capture every 45 seconds:
@@ -626,7 +655,11 @@ oddly, the brightness-only behaviour applies. Image input on Jev is experimental
 so watch the log (`jev:` lines) for a day before trusting the failover path.
 Thresholds live at the top of `space/space-jev.sh`.
 
-## Configuration
+## The ISS version
+
+`iss-capture-loop.sh` and the Windows script still record the ISS. NASA's old
+stream (`ROboUHfPUrU`) has ended, so set `ISS_YOUTUBE_ID=fO9e9jnhYK8` (Sen's 4K
+camera, live on 2026-12-23).
 
 Edit the capture script (or set `ISS_YOUTUBE_ID` / `ISS_YOUTUBE_URL` in the environment) to change:
 
@@ -657,7 +690,10 @@ If you are building the `space/` renderer, compile from your Swift source target
 | File | Purpose |
 |---|---|
 | `ISSVideoWallpaper.swift` | macOS app — borderless desktop-level window with dual AVPlayerLayer crossfade |
-| `iss-capture-loop.sh` | Captures 30s loops from NASA ISS YouTube stream via ffmpeg (macOS/Linux) |
+| `webcam_wallpaper.py` | Chooses a webcam and records it (macOS/Linux) |
+| `webcams.json` | The cameras |
+| `tests/` | `python3 -m unittest discover tests` |
+| `iss-capture-loop.sh` | ISS version: captures 30s loops from NASA ISS YouTube stream via ffmpeg (macOS/Linux) |
 | `install.sh` | macOS installer — compiles, installs, and loads LaunchAgents |
 | `uninstall.sh` | macOS uninstaller — stops, removes, and cleans up everything |
 

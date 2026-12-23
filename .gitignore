@@ -8,3 +8,6 @@ space/space-video-wallpaper
 # Build artifacts
 *.o
 *.dSYM/
+
+# Python
+__pycache__/

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Install ISS Live Wallpaper
+# Install the live webcam wallpaper (formerly ISS Live Wallpaper)
 # Compiles the Swift app, installs scripts, and loads LaunchAgents.
 set -euo pipefail
 
@@ -9,8 +9,8 @@ DATA_DIR="$HOME/.local/share/iss-wallpaper"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 UID_NUM=$(id -u)
 
-echo "ISS Live Wallpaper — Install"
-echo "=============================="
+echo "Live Webcam Wallpaper — Install"
+echo "==============================="
 echo ""
 
 # --- Check dependencies ---
@@ -58,9 +58,12 @@ echo "  Compiled: $BIN_DIR/iss-video-wallpaper"
 
 # --- Install capture script ---
 echo "Installing capture script..."
-cp "$SCRIPT_DIR/iss-capture-loop.sh" "$BIN_DIR/iss-capture-loop.sh"
-chmod +x "$BIN_DIR/iss-capture-loop.sh"
-echo "  Installed: $BIN_DIR/iss-capture-loop.sh"
+mkdir -p "$DATA_DIR/app"
+cp "$SCRIPT_DIR/webcam_wallpaper.py" "$SCRIPT_DIR/webcams.json" "$DATA_DIR/app/"
+chmod +x "$DATA_DIR/app/webcam_wallpaper.py"
+ln -sf "$DATA_DIR/app/webcam_wallpaper.py" "$BIN_DIR/webcam-wallpaper"
+rm -f "$BIN_DIR/iss-capture-loop.sh"   # replaced by the webcam version
+echo "  Installed: $BIN_DIR/webcam-wallpaper"
 
 # --- Generate LaunchAgent plists (templated with $HOME) ---
 echo "Installing LaunchAgents..."
@@ -97,7 +100,8 @@ cat > "$AGENT_DIR/com.simonlowes.iss-capture-loop.plist" << EOF
     <string>com.simonlowes.iss-capture-loop</string>
     <key>ProgramArguments</key>
     <array>
-        <string>${HOME}/.local/bin/iss-capture-loop.sh</string>
+        <string>/usr/bin/python3</string>
+        <string>${DATA_DIR}/app/webcam_wallpaper.py</string>
     </array>
     <key>RunAtLoad</key>
     <true/>
@@ -141,6 +145,15 @@ load_agent() {
     fi
 }
 
+# The space/ version draws its own desktop window, so the two would fight.
+for label in com.simonlowes.space-watchdog com.simonlowes.space-capture-loop com.simonlowes.space-video-wallpaper; do
+    if launchctl print "gui/$UID_NUM/$label" &>/dev/null; then
+        launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
+        launchctl disable "gui/$UID_NUM/$label"
+        echo "  Turned off $label (undo: launchctl enable gui/$UID_NUM/$label)"
+    fi
+done
+
 for label in com.simonlowes.iss-video-wallpaper com.simonlowes.iss-capture-loop; do
     launchctl bootout "gui/$UID_NUM/$label" 2>/dev/null || true
     wait_for_unload "$label" || echo "  Warning: $label still appears registered; attempting to load anyway."
@@ -150,12 +163,15 @@ load_agent "$AGENT_DIR/com.simonlowes.iss-video-wallpaper.plist"
 load_agent "$AGENT_DIR/com.simonlowes.iss-capture-loop.plist"
 
 echo ""
-echo "Done! ISS Live Wallpaper is now running."
+echo "Done! The live webcam wallpaper is now running."
 echo ""
-echo "The first video loop takes ~30 seconds to capture."
+echo "The first view takes about a minute to appear."
 echo "Your desktop will show a black screen until then."
 echo ""
 echo "Useful commands:"
+echo "  ~/.local/bin/webcam-wallpaper now    # where is this?"
+echo "  ~/.local/bin/webcam-wallpaper next   # show me somewhere else"
+echo "  ~/.local/bin/webcam-wallpaper list   # every camera, ranked for right now"
 echo "  tail -20 ~/.local/share/iss-wallpaper/iss-wallpaper.log"
 echo "  ls -lh ~/.local/share/iss-wallpaper/loops/"
 echo ""

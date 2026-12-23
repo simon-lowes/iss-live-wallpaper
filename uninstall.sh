@@ -24,6 +24,7 @@ echo "  LaunchAgents removed"
 # --- Remove binaries ---
 echo "Removing binaries..."
 rm -f "$HOME/.local/bin/iss-video-wallpaper"
+rm -f "$HOME/.local/bin/webcam-wallpaper"
 rm -f "$HOME/.local/bin/iss-capture-loop.sh"
 rm -f "$HOME/.local/bin/iss-wallpaper.sh"  # old static-frame script
 echo "  Binaries removed"
