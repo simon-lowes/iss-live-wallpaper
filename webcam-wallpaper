@@ -1,0 +1,32 @@
+#!/bin/bash
+# Control the live webcam wallpaper.
+set -euo pipefail
+DATA="${WEBCAM_DATA_DIR:-$HOME/.local/share/iss-wallpaper}"
+LABEL="com.simonlowes.webcam-wallpaper"
+
+line() { sed -n "$1p" "$DATA/now.txt" 2>/dev/null || true; }
+next() { launchctl kill SIGUSR1 "gui/$(id -u)/$LABEL"; }
+
+case "${1:-}" in
+    now)
+        if [ -s "$DATA/now.txt" ]; then head -3 "$DATA/now.txt"; else echo "Nothing is playing yet."; fi ;;
+    next) next ;;
+    list) cat "$DATA/list.txt" 2>/dev/null || echo "Nothing has played yet." ;;
+    open)
+        url="$(line 3)"
+        if [ -n "$url" ]; then open "$url"; else echo "Nothing is playing yet."; fi ;;
+    hide)
+        id="$(line 4)"
+        if [ -z "$id" ]; then echo "Nothing is playing yet."; exit 1; fi
+        echo "$id" >> "$DATA/hidden.txt"
+        echo "Hidden: $(line 1). To undo, delete \"$id\" from $DATA/hidden.txt, then: webcam-wallpaper next"
+        next ;;
+    *)
+        echo "Usage: webcam-wallpaper now|next|list|open|hide"
+        echo "  now   where is this?"
+        echo "  next  show me somewhere else"
+        echo "  list  the cameras, best first"
+        echo "  open  watch the current one on YouTube"
+        echo "  hide  never show the current one again"
+        exit 1 ;;
+esac

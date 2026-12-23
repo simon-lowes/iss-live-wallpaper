@@ -11,12 +11,14 @@ echo ""
 
 # --- Stop LaunchAgents ---
 echo "Stopping services..."
+launchctl bootout "gui/$UID_NUM/com.simonlowes.webcam-wallpaper" 2>/dev/null || true
 launchctl bootout "gui/$UID_NUM/com.simonlowes.iss-video-wallpaper" 2>/dev/null || true
 launchctl bootout "gui/$UID_NUM/com.simonlowes.iss-capture-loop" 2>/dev/null || true
 echo "  Services stopped"
 
 # --- Remove LaunchAgent plists ---
 echo "Removing LaunchAgents..."
+rm -f "$HOME/Library/LaunchAgents/com.simonlowes.webcam-wallpaper.plist"
 rm -f "$HOME/Library/LaunchAgents/com.simonlowes.iss-video-wallpaper.plist"
 rm -f "$HOME/Library/LaunchAgents/com.simonlowes.iss-capture-loop.plist"
 echo "  LaunchAgents removed"
@@ -38,6 +40,6 @@ echo ""
 echo "Uninstalled. Your desktop wallpaper will revert to whatever"
 echo "macOS had set before the video overlay."
 echo ""
-echo "Dependencies (ffmpeg, yt-dlp, desktoppr) were NOT removed."
-echo "To remove them: brew uninstall ffmpeg yt-dlp desktoppr"
+echo "If an older version installed ffmpeg, yt-dlp or desktoppr and you no longer"
+echo "need them: brew uninstall ffmpeg yt-dlp desktoppr"
 echo ""

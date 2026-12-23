@@ -1,0 +1,57 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<style>html,body,iframe,#player{margin:0;border:0;width:100%;height:100%;background:#000;overflow:hidden;display:block}</style>
+<div id="player"></div>
+<script>/*WALLPAPER_JS*/</script>
+<script>
+// Filled in by the Mac app: {cams, state, hidden}
+const DATA = /*DATA*/null
+const send = m => window.webkit?.messageHandlers.app.postMessage(m)
+let wallpaper, pendingVisible = true
+
+function onYouTubeIframeAPIReady () {
+  const player = new YT.Player('player', {
+    width: '100%',
+    height: '100%',
+    playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, playsinline: 1, origin: location.origin },
+    events: {
+      onReady () {
+        player.mute()
+        wallpaper = createWallpaper({
+          ...DATA,
+          player,
+          log: text => send({ log: text }),
+          save (state, cam, ranked) {
+            send({
+              state: JSON.stringify(state),
+              now: cam ? [cam.name, cam.credit, `https://www.youtube.com/watch?v=${cam.youtube}`, cam.id].join('\n') + '\n' : '',
+              list: ranked.map(([s, c]) => `${s.toFixed(2)}  ${c.name}`).join('\n') + '\n'
+            })
+          }
+        })
+        send({ log: 'player ready' })
+        wallpaper.setVisible(pendingVisible)
+        const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
+          .catch(() => send({ log: 'WARN: no aurora forecast' }))
+        aurora()
+        setInterval(aurora, AURORA_AGE)
+        wallpaper.tick()
+        setInterval(() => wallpaper.tick(), 5000)
+      },
+      onStateChange: e => wallpaper?.onState(e.data, player.getVideoData?.()),
+      onError: e => wallpaper?.onError(e.data)
+    }
+  })
+}
+function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v) }
+function next (hidden) { wallpaper?.next(hidden) }
+
+// Offline at login: keep trying to fetch YouTube's player.
+(function loadApi () {
+  const s = document.createElement('script')
+  s.src = 'https://www.youtube.com/iframe_api'
+  s.onerror = () => { s.remove(); setTimeout(loadApi, 15000) }
+  document.head.append(s)
+})()
+</script>

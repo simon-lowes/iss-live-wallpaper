@@ -1,0 +1,31 @@
+name: Check
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: node --test tests/*.test.js
+      - run: ./install.sh
+      - name: The app starts and loads YouTube's player
+        run: |
+          log=~/.local/share/iss-wallpaper/webcam.log
+          for i in $(seq 60); do grep -q 'player ready' "$log" 2>/dev/null && break; sleep 1; done
+          sleep 45
+          cat "$log"
+          ~/.local/bin/webcam-wallpaper now
+          screencapture -x desktop.png || true
+          grep -q 'player ready' "$log"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: desktop
+          path: desktop.png
+          if-no-files-found: ignore
+      - run: ./uninstall.sh

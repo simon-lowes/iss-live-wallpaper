@@ -1,0 +1,175 @@
+// Run: node --test tests/*.test.js
+const test = require('node:test')
+const assert = require('node:assert')
+const { readFileSync } = require('node:fs')
+const { sunElevation, lightPhase, auroraCells, score, createWallpaper, MIN_SCORE } = require('../wallpaper.js')
+const cams = JSON.parse(readFileSync(`${__dirname}/../webcams.json`)).cameras
+
+const MIN = 60e3
+const NOON = Date.UTC(2026, 5, 21, 12)
+
+// Sunny equatorial cameras, best first.
+const cam = (n, beauty = 9) => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty })
+
+function setup (opts = {}) {
+  const t = { now: NOON, calls: [], logs: [], saved: null }
+  t.w = createWallpaper({
+    cams: [cam(1, 10), cam(2, 8), cam(3, 6), cam(4, 5)],
+    player: Object.fromEntries(['loadVideoById', 'playVideo', 'pauseVideo'].map(f => [f, (...a) => t.calls.push([f, ...a].join(' '))])),
+    now: () => t.now,
+    random: () => 0.5,
+    log: m => t.logs.push(m),
+    save: (state, now) => { t.saved = { state: structuredClone(state), now: now?.id } },
+    ...opts
+  })
+  t.play = (n, extra) => t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra })
+  t.wait = ms => { t.now += ms; t.w.tick() }
+  t.last = () => t.calls.at(-1)
+  return t
+}
+
+test('sun position matches known values', () => {
+  assert.ok(Math.abs(sunElevation(51.48, 0, NOON) - 61.9) < 0.5) // Greenwich, solstice noon
+  assert.ok(Math.abs(sunElevation(0, 0, Date.UTC(2026, 2, 20, 12)) - 88) < 2) // equator, equinox noon
+  assert.ok(Math.abs(sunElevation(-33.86, 151.21, Date.UTC(2026, 11, 21, 2)) - 78.6) < 1.5) // Sydney, midsummer
+  assert.deepEqual([20, 0, -6, -20].map(lightPhase), ['day', 'golden', 'dusk', 'night'])
+})
+
+test('aurora cameras need a forecast at night', () => {
+  const c = { ...cam(1), lat: 68, lon: -10, aurora: true }
+  const night = Date.UTC(2026, 11, 21, 0)
+  assert.equal(score(c, night), 0)
+  assert.ok(score(c, night, auroraCells({ coordinates: [[350, 69, 40]] })) > 0.8)
+})
+
+test('catalogue is well formed', () => {
+  assert.equal(new Set(cams.map(c => c.id)).size, cams.length)
+  assert.equal(new Set(cams.map(c => c.youtube)).size, cams.length)
+  for (const c of cams) {
+    assert.match(c.youtube, /^[\w-]{11}$/, c.id)
+    assert.ok(c.name && c.credit && c.kind && c.beauty >= 1 && c.beauty <= 10, c.id)
+    assert.ok(Math.abs(c.lat) <= 90 && Math.abs(c.lon) <= 180, c.id)
+  }
+})
+
+test('somewhere good is available every hour of the year', () => {
+  for (let m = 0; m < 12; m++) {
+    for (let h = 0; h < 24; h++) {
+      const good = cams.filter(c => score(c, Date.UTC(2026, m, 15, h)) >= 0.45).length
+      assert.ok(good >= 4, `month ${m + 1}, ${h}:00 UTC has ${good}`)
+    }
+  }
+})
+
+test('plays the best view, then moves on after 20 minutes', () => {
+  const t = setup()
+  t.w.tick()
+  assert.equal(t.last(), 'loadVideoById vid1')
+  t.play(1)
+  assert.equal(t.saved.now, 'c1')
+  t.wait(19 * MIN)
+  assert.equal(t.calls.length, 1)
+  t.wait(2 * MIN)
+  assert.equal(t.last(), 'loadVideoById vid2')
+})
+
+test('a sunset gets twice as long', () => {
+  // At the pole on the equinox the sun sits on the horizon: a sunset lasting all day.
+  const t = setup({ cams: [{ ...cam(1, 10), lat: 90 }, { ...cam(2, 9), lat: 90 }] })
+  t.now = Date.UTC(2026, 2, 21)
+  t.w.tick(); t.play(1)
+  assert.equal(t.saved.state.phase, 'golden')
+  t.wait(21 * MIN)
+  assert.equal(t.calls.length, 1)
+  t.wait(20 * MIN)
+  assert.equal(t.last(), 'loadVideoById vid2')
+})
+
+test('blocked, ended and no-longer-live streams are skipped and rested longer each time', () => {
+  const t = setup()
+  t.w.tick()
+  t.w.onError(150)
+  assert.equal(t.last(), 'loadVideoById vid2')
+  t.play(2, { isLive: false })
+  assert.equal(t.last(), 'loadVideoById vid3')
+  t.play(3)
+  t.w.onState(0, { video_id: 'vid3' })
+  assert.equal(t.last(), 'loadVideoById vid4')
+  assert.equal(t.saved.state.cooldown.c1, NOON + 15 * MIN)
+  t.play(4)
+  t.wait(21 * MIN)
+  assert.equal(t.last(), 'loadVideoById vid1')
+  t.w.onError(150)
+  assert.equal(t.saved.state.cooldown.c1, t.now + 30 * MIN)
+})
+
+test('late events from the previous stream are ignored', () => {
+  const t = setup()
+  t.w.tick(); t.play(1); t.w.next()
+  const n = t.calls.length
+  t.w.onState(0, { video_id: 'vid1' })
+  assert.equal(t.calls.length, n)
+})
+
+test('losing our own connection does not punish the cameras', () => {
+  const t = setup()
+  t.w.tick()
+  for (let i = 0; i < 3; i++) t.wait(2 * MIN)
+  assert.deepEqual(t.saved.state.cooldown, {})
+  const n = t.calls.length
+  t.wait(MIN) // resting
+  assert.equal(t.calls.length, n)
+  t.wait(5 * MIN)
+  assert.equal(t.calls.length, n + 1)
+})
+
+test('a stream that stalls while playing is replaced', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.onState(3, { video_id: 'vid1' })
+  t.wait(MIN)
+  assert.equal(t.calls.length, 1)
+  t.wait(MIN)
+  assert.equal(t.last(), 'loadVideoById vid2')
+})
+
+test('never plays out of sight, and returns to the live moment', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false)
+  assert.equal(t.last(), 'pauseVideo')
+  t.wait(MIN)
+  assert.equal(t.last(), 'pauseVideo')
+  t.w.setVisible(true)
+  assert.equal(t.last(), 'playVideo')
+  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'loadVideoById vid1')
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'loadVideoById vid2')
+})
+
+test('a stream that starts after being covered is paused', () => {
+  const t = setup()
+  t.w.tick(); t.w.setVisible(false); t.play(1)
+  assert.equal(t.last(), 'pauseVideo')
+})
+
+test('next moves on, hidden cameras stay away, and a restart carries on', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.next(['c2'])
+  assert.equal(t.last(), 'loadVideoById vid3')
+  t.play(3)
+  const again = setup({ state: t.saved.state })
+  again.now = NOON + 5 * MIN
+  again.w.tick()
+  assert.equal(again.last(), 'loadVideoById vid3')
+})
+
+test('nothing worth showing: waits instead of looping', () => {
+  const dark = { ...cam(1), lon: 180 }
+  assert.ok(score(dark, NOON) < MIN_SCORE)
+  const t = setup({ cams: [dark] })
+  t.w.tick(); t.w.tick()
+  assert.equal(t.calls.length, 0)
+})

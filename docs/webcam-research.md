@@ -3,34 +3,28 @@
 Checked 2026-12-23, 20:05-20:30 UTC, in three passes: Europe and the Arctic; the
 Americas; Africa, Asia and Oceania.
 
-- **All 50 cameras** were listed as live by YouTube, on the channel and title
-  stored in `webcams.json`.
-- **21 were seen**: a real current frame was inspected for beauty and overlays.
+- **All 46 cameras** were listed as live by YouTube, and YouTube's oEmbed service
+  says each can be embedded.
+- **17 were seen**: a real current frame was inspected for beauty and overlays.
   "Night" means only the night view was seen.
 - **29 were not**: the channel uploads cover art, which hides the live picture. They
-  were chosen on subject and operator. The app judges their real picture before
-  showing it, but it cannot recognise an ugly logo or a recorded loop. If one
-  disappoints, delete its line.
-- No video was played, because YouTube bot-checks the machine used for research.
-  Camera movement and true resolution are therefore unknown.
+  were chosen on subject and operator. If one disappoints, use `webcam-wallpaper hide`.
+- Camera movement and true resolution were not checked.
 
 Beauty scores, light preferences and best months are judgement. Coordinates are
 approximate, which is accurate enough for sun position.
 
 | Camera | Operator | Beauty | Frame seen |
 |---|---|---|---|
-| Teton Range from Lost Creek Ranch, Wyoming | SeeJH / Lost Creek Ranch | 10 | day |
 | Sydney Harbour | WebcamSydney | 10 | day |
 | Mount Everest, Lhotse and Ama Dablam, Nepal | afarTV | 10 | not yet |
 | Grimentz, Swiss Alps | Grimentz Live | 9 | night |
-| Eiffel Tower, Paris | CESE, Paris | 9 | night |
 | Geirangerfjord, Norway | Hotel Union Geiranger | 9 | night |
 | St Mark's Basin, Venice | I Love You Venice / Tribute to Music | 9 | not yet |
 | Rialto Bridge, Venice | I Love You Venice / Palazzo Bembo | 9 | not yet |
 | Sassolungo, Dolomites | Villa al Bosco | 9 | not yet |
 | Icebergs of Ilulissat, Greenland | afarTV | 9 | not yet |
 | Teton Range, Moose, Wyoming | Grand Teton National Park Foundation | 9 | day |
-| Golden Gate Bridge, San Francisco | PicturesqueFM | 9 | day |
 | Wailea Beach, Maui | Ozolio / Wailea Beach Resort | 9 | not yet |
 | Banzai Pipeline, Oahu | explore.org | 9 | not yet |
 | Coral reef, Utila, Honduras | explore.org / Utopia Village | 9 | not yet |
@@ -53,7 +47,6 @@ approximate, which is accurate enough for sun position.
 | Mendenhall Glacier, Alaska | explore.org | 8 | not yet |
 | Northern lights, Fairbanks, Alaska | explore.org | 8 | not yet |
 | Northern lights, Churchill, Manitoba | explore.org | 8 | not yet |
-| Mount Fuji and Lake Yamanaka | Fuji Yamanakako Panorama | 8 | night |
 | Tokyo Tower and skyline | Kyodo News | 8 | night |
 | Sakurajima volcano, Japan | Kyodo News | 8 | night |
 | Crystal Bay, Koh Samui, Thailand | The Real Samui Webcam | 8 | not yet |
@@ -72,6 +65,8 @@ approximate, which is accurate enough for sun position.
 
 ## Left out, and why
 
+- **Embedding switched off by the owner:** the Tetons from Lost Creek Ranch, the Golden
+  Gate Bridge (PicturesqueFM), the Eiffel Tower (CESE) and Lake Yamanaka.
 - **SkylineWebcams:** its terms prohibit recording and use outside its own player.
 - **EarthCam (Niagara, World Trade Center):** bars rebroadcasting without permission.
 - **Yosemite, Yellowstone, Amalfi, Positano and Maldives "live" streams:** the ones
@@ -88,10 +83,12 @@ the Great Barrier Reef. That is not proof none exists.
 
 ## Terms
 
-- **YouTube** ([terms](https://www.youtube.com/static?template=terms)): no downloading
-  or automated access without permission, and no personal-use exception.
-- **explore.org** ([guidelines](https://explore.org/community-guidelines)):
-  non-commercial use, watermark kept, no restreaming.
-- **USGS:** generally public domain; credit requested.
-- **Other operators:** no terms permitting recording were found, and some state all
-  rights reserved.
+The app uses YouTube's embedded player, which YouTube provides for this, rather than
+downloading. The rules it follows
+([minimum functionality](https://developers.google.com/youtube/terms/required-minimum-functionality)):
+it identifies itself by bundle id, leaves the player uncovered and unmodified, runs one
+player at a time, and only plays while visible.
+
+One grey area: a wallpaper sits behind your desktop icons and does not take clicks, so
+YouTube's own links in it cannot be used. `webcam-wallpaper open` opens the stream on
+YouTube instead.
