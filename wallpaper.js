@@ -7,10 +7,11 @@ const DWELL = 20 * 60e3            // time on one view (up to double for a sunse
 const REPEAT = 6 * 3600e3          // a view regains full appeal this long after showing
 const COOLDOWN = 15 * 60e3         // rest a broken stream; doubles each time it fails
 const COOLDOWN_MAX = 24 * 3600e3
-const START_LIMIT = 90e3           // no picture after this long (may include an advert)
+const START_LIMIT = 60e3           // still buffering after this long
+const SILENT_LIMIT = 20e3          // stopped or never started, without telling us
 const STREAK = 5                   // this many failures in a row: not the cameras' fault
-const RETRY_WAIT = 5 * 60e3        // then wait, doubling up to an hour
-const RETRY_WAIT_MAX = 3600e3
+const RETRY_WAIT = 60e3            // then wait, doubling up to half an hour
+const RETRY_WAIT_MAX = 30 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -74,10 +75,11 @@ function score (cam, ts, cells = {}, state = null) {
   const shown = state.shown[cam.id]
   if (shown !== undefined) s *= 0.15 + 0.85 * Math.min(1, Math.max(0, ts - shown) / REPEAT)
   if (cam.kind === state.lastKind) s *= 0.8        // variety
+  s *= 0.7 ** (state.fails[cam.id] || 0)           // prefer cameras that work
   return s
 }
 
-function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {} }) {
+function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {}, show = () => {} }) {
   state = { shown: {}, cooldown: {}, fails: {}, ...state }
   let cells = {}
   let current = null                               // the camera loaded in the player
@@ -101,16 +103,25 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     asked = now()
+    show(true)
     player.loadVideoById(cam.youtube)
   }
 
   function choose () {
     if (!visible) return
+    const options = ranked().filter(([s, c]) => s >= MIN_SCORE && c !== current)
     // A little chance keeps the days from repeating.
-    const [best] = ranked()
-      .filter(([s, c]) => s >= MIN_SCORE && c !== current)
+    let [best] = options
       .map(([s, c]) => [s * (0.85 + 0.3 * random()), c])
       .sort((a, b) => b[0] - a[0])
+    if (failed.length === STREAK - 1) {
+      // One last try before resting: the camera that worked most recently.
+      const lastShown = ([, c]) => state.shown[c.id] || 0
+      const [proven] = ranked()
+        .filter(o => lastShown(o) && score(o[1], now(), cells) >= MIN_SCORE)   // repeats are fine here
+        .sort((a, b) => lastShown(b) - lastShown(a))
+      best = proven || best
+    }
     if (best) load(best[1])
     else if (current && playing) state.since = now()   // nothing better: stay put
     else resting = now() + RETRY_WAIT
@@ -118,6 +129,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
 
   function fail (why) {
     if (!current) return
+    show(false)                                    // never leave YouTube's error on the desktop
     const id = current.id
     const n = state.fails[id] = (state.fails[id] || 0) + 1
     const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
@@ -148,10 +160,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         starting = false
         return carryOn ? load(last) : choose()
       }
-      if (!playing) {
-        if (now() - asked > START_LIMIT) fail('no picture')
-        return
-      }
+      // YouTube does not always say when it stops, so look for ourselves.
+      const code = player.getPlayerState()
+      if (playing && code === 1) asked = now()
+      if (code !== 1 && now() - asked > (code === 3 ? START_LIMIT : SILENT_LIMIT)) return fail('no picture')
+      if (!playing) return
       const age = now() - state.since
       const phase = phaseAt(current, now())
       const usable = score(current, now(), cells) >= MIN_SCORE
@@ -186,13 +199,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (!visible) player.pauseVideo()
     },
 
-    // YouTube's onError: 100 gone, 101/150 embedding refused, 2/5 cannot play.
+    // YouTube's onError: 100 gone, 101/150/152 refused, 153 app identity missing.
     onError (code) {
-      if (code === 153) {                          // YouTube did not get our identity
-        resting = now() + RETRY_WAIT
-        current = null
-        return log('ERROR: YouTube error 153 (app identity missing)')
-      }
       fail(`YouTube error ${code}`)
     },
 

@@ -22,6 +22,7 @@ function onYouTubeIframeAPIReady () {
           ...DATA,
           player,
           log: text => send({ log: text }),
+          show: v => { player.getIframe().style.visibility = v ? 'visible' : 'hidden' },
           save (state, cam, ranked) {
             send({
               state: JSON.stringify(state),

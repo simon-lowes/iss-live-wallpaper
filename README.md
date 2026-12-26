@@ -45,8 +45,9 @@ The command is installed in `~/.local/bin`. The log is
    place that has just been shown steps back for six hours, and two similar
    scenes rarely follow each other.
 3. **Staying alive.** A stream that is blocked, ended or stuck is rested, for
-   longer each time, and the next one takes over. If five fail in a row, it waits
-   before trying again.
+   longer each time, and the next one takes over at once. After several failures it
+   returns to a camera that worked recently. If that fails too, the screen goes
+   black, not to an error, and it tries again after a minute.
 
 Cameras live in `webcams.json`, one per line, with every field explained at the
 top. Re-run `install.sh` after editing it. How they were chosen:
