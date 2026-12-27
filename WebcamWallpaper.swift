@@ -16,7 +16,7 @@ func log(_ text: String) {
     time.dateFormat = "yyyy-MM-dd HH:mm:ss"
     var lines = (read(file) ?? "").split(separator: "\n").map(String.init)
     lines.append("\(time.string(from: Date())) \(text)")
-    try? (lines.suffix(1000).joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
+    try? (lines.suffix(5000).joined(separator: "\n") + "\n").write(to: file, atomically: true, encoding: .utf8)
 }
 
 class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScriptMessageHandler {

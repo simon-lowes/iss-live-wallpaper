@@ -12,15 +12,16 @@ const NOON = Date.UTC(2026, 5, 21, 12)
 const cam = (n, beauty = 9) => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty })
 
 function setup (opts = {}) {
-  const t = { now: NOON, calls: [], logs: [], saved: null, code: 1, onScreen: null }
+  const t = { now: NOON, calls: [], logs: [], saved: null, onScreen: null }
   t.w = createWallpaper({
     cams: [cam(1, 10), cam(2, 8), cam(3, 6), cam(4, 5)],
     player: {
-      open: id => { t.calls.push(`open ${id}`); t.onScreen = id },
+      open: id => { t.calls.push(`open ${id}`); Object.assign(t, { onScreen: id, code: undefined, video: { video_id: id } }) },
       close: () => { t.onScreen = null },
       play: () => t.calls.push('play'),
       pause: () => t.calls.push('pause'),
-      state: () => t.code
+      state: () => t.code,
+      video: () => t.video
     },
     now: () => t.now,
     random: () => 0.5,
@@ -28,7 +29,7 @@ function setup (opts = {}) {
     save: (state, now) => { t.saved = { state: structuredClone(state), now: now?.id } },
     ...opts
   })
-  t.play = (n, extra) => t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra })
+  t.play = (n, extra) => { t.code = 1; t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra }) }
   t.wait = ms => { t.now += ms; t.w.tick() }
   t.last = () => t.calls.at(-1)
   return t
@@ -137,8 +138,8 @@ test('when everything fails, it backs off instead of trying every camera', () =>
 
 test('an advert is not mistaken for a broken camera', () => {
   const t = setup()
-  t.code = -1                                      // what YouTube reports while one plays
   t.w.tick()
+  t.code = -1                                      // what YouTube reports while one plays
   t.wait(80e3)
   assert.equal(t.calls.length, 1)
   t.wait(20e3)                                     // too long for an advert
@@ -147,10 +148,20 @@ test('an advert is not mistaken for a broken camera', () => {
 
 test('a camera that never loads is given up, also when it is the only one', () => {
   const t = setup({ cams: [cam(1)] })
-  t.code = undefined
   t.w.tick(); t.w.next()
   t.wait(25e3)
   assert.equal(t.onScreen, null)
+})
+
+test('what YouTube does not report is noticed anyway', () => {
+  const t = setup()
+  t.w.tick()
+  t.code = -1; t.video.errorCode = 'embedder.identity.denied'   // error 152
+  t.wait(5e3)
+  assert.equal(t.last(), 'open vid2')
+  t.code = 1
+  t.wait(5e3)
+  assert.equal(t.saved.now, 'c2')
 })
 
 test('a stream that stalls while playing is replaced', () => {
@@ -257,16 +268,37 @@ test('the only camera left starts again after the desktop was covered for long',
 })
 
 test('when the connection returns, a rest ends early', () => {
-  const t = setup({ cams: Array.from({ length: 9 }, (_, i) => cam(i)) })
-  t.w.tick()
-  for (let i = 0; i < 5; i++) t.w.onError(5)
-  assert.equal(t.onScreen, null)
-  t.w.setVisible(false); t.w.online()
-  assert.equal(t.onScreen, null)                   // nobody can see it
-  t.w.setVisible(true)
+  const t = setup({ cams: Array.from({ length: 25 }, (_, i) => cam(i)) })
+  const refuse = () => { for (let i = 0; i < 5; i++) t.w.onError(5) }
+  t.w.tick(); refuse(); t.wait(MIN); refuse()
+  t.w.setVisible(false); t.w.setVisible(true)
   assert.equal(t.onScreen, null)                   // being uncovered does not end it
   t.w.online()
   assert.ok(t.onScreen)
+  refuse(); t.wait(MIN)
+  assert.ok(t.onScreen)                            // the waits start from one minute again
+  refuse()
+  t.w.setVisible(false); t.w.online()
+  assert.equal(t.onScreen, null)                   // nobody can see it
+  t.w.setVisible(true)
+  assert.ok(t.onScreen)
+})
+
+test('next and hide also work while the desktop is covered', () => {
+  for (const hidden of [[], ['c1']]) {
+    const t = setup()
+    t.w.tick(); t.play(1)
+    t.w.setVisible(false); t.w.next(hidden)
+    assert.equal(t.onScreen, null)
+    t.w.setVisible(true)
+    assert.equal(t.last(), 'open vid2')
+  }
+})
+
+test('a hidden camera goes away even if there is no other', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.w.tick(); t.play(1); t.w.next(['c1'])
+  assert.equal(t.onScreen, null)
 })
 
 test('a player that stops without an error is replaced', () => {

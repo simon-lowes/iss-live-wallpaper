@@ -11,8 +11,8 @@ const send = m => window.webkit?.messageHandlers.app.postMessage(m)
 let wallpaper, pendingVisible = true
 
 // Every camera gets a new YouTube player. A player collects its proof of which app it
-// is in only once, when it opens, and one that was kept open for days ended up showing
-// "This video is unavailable, error code 152 - 18" for every camera.
+// is in only once, when it opens. In other projects, one that stayed open for weeks
+// ended up showing "This video is unavailable, error code 152 - 18" for every video.
 let yt = null
 const player = {
   open (id) {
@@ -29,6 +29,7 @@ const player = {
           if (mine !== yt) return
           mine.mute()
           if (pendingVisible) mine.playVideo()
+          else mine.pauseVideo()                   // it would start by itself
         },
         onStateChange: e => mine === yt && wallpaper.onState(e.data, mine.getVideoData?.()),
         onError: e => mine === yt && wallpaper.onError(e.data)
@@ -43,7 +44,8 @@ const player = {
   // A player has these only once it has loaded.
   play: () => yt?.playVideo?.(),
   pause: () => yt?.pauseVideo?.(),
-  state: () => yt?.getPlayerState?.()
+  state: () => yt?.getPlayerState?.(),
+  video: () => yt?.getVideoData?.()
 }
 
 function onYouTubeIframeAPIReady () {
@@ -60,7 +62,7 @@ function onYouTubeIframeAPIReady () {
       })
     }
   })
-  send({ log: 'player ready' })
+  send({ log: 'YouTube loaded' })
   wallpaper.setVisible(pendingVisible)
   const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
     .catch(() => send({ log: 'WARN: no aurora forecast' }))

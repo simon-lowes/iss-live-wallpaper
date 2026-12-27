@@ -7,7 +7,7 @@ const { readFileSync } = require('node:fs')
 const file = name => readFileSync(`${__dirname}/../${name}`, 'utf8')
 
 function setup ({ ready = true } = {}) {
-  const t = { players: [], logs: [], on: {}, scripts: 0, timers: [] }
+  const t = { players: [], logs: [], on: {}, scripts: 0, timers: [], now: Date.now(), state: 1 }
   class Player {
     constructor (el, options) {
       Object.assign(this, { options, asked: [options.videoId], gone: false })
@@ -21,7 +21,7 @@ function setup ({ ready = true } = {}) {
     ready () {
       Object.assign(this, {
         loadVideoById: id => this.asked.push(id),
-        getPlayerState: () => 1,
+        getPlayerState: () => t.state,
         getVideoData: () => ({ video_id: this.asked.at(-1), author: 'x', isLive: true }),
         getIframe: () => ({ style: {} }),
         mute () {},
@@ -38,12 +38,13 @@ function setup ({ ready = true } = {}) {
   const view = element()
   const cam = n => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty: 10 - n, light: { day: 1, golden: 1, dusk: 1, night: 1 } })
   const page = {
+    Date: class extends Date { static now () { return t.now } },
     document: { createElement: element, getElementById: () => view, head: { append: () => t.scripts++ } },
     location: { origin: 'https://example.app' },
     webkit: { messageHandlers: { app: { postMessage: m => m.log && t.logs.push(m.log) } } },
     fetch: () => Promise.reject(new Error('offline')),
     addEventListener: (name, f) => { t.on[name] = f },
-    setInterval () {},
+    setInterval: f => t.repeat = f,
     setTimeout: f => t.timers.push(f)
   }
   page.window = page
@@ -96,7 +97,7 @@ test('a loaded player is told to play, unless the desktop is covered', () => {
   assert.equal(t.players[0].ready().told, 'play')
   t.page.next()
   t.page.setVisible(false)
-  assert.equal(t.players[1].ready().told, undefined)
+  assert.equal(t.players[1].ready().told, 'pause')     // it would start by itself
 })
 
 test('YouTube’s script is fetched until all of it has arrived', () => {
@@ -110,6 +111,23 @@ test('YouTube’s script is fetched until all of it has arrived', () => {
   t.timers.shift()()
   assert.equal(t.scripts, 2)
   assert.equal(t.players.length, 1)
+})
+
+test('it plays silently, only in sight, and is watched all the time', () => {
+  const t = setup()
+  const [player] = t.players
+  const { autoplay, mute, origin } = player.options.playerVars
+  assert.deepEqual([autoplay, mute, origin], [1, 1, 'https://example.app'])
+  player.play()
+  t.page.setVisible(false)
+  assert.equal(player.told, 'pause')
+  t.page.setVisible(true)
+  assert.equal(player.told, 'play')
+  t.state = 2                                      // stopped, without saying so
+  t.now += 30e3
+  t.repeat()
+  assert.ok(player.gone)
+  assert.equal(t.open().length, 1)
 })
 
 test('when the connection returns, it tries again at once', () => {

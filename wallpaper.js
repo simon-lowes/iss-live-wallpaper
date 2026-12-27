@@ -159,12 +159,15 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         starting = false
         return carryOn ? load(last) : choose()
       }
-      // YouTube does not always say when it stops, so look for ourselves. During an
-      // advert it keeps saying "not started" (-1) or "buffering" (3).
+      // YouTube's messages can get lost, so look for ourselves as well.
       const code = player.state()
-      if (playing && code === 1) asked = now()
+      const video = player.video() || {}
+      if (code === 1 && !playing) return this.onState(code, video)
+      if (code === 1) asked = now()
+      else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
+      // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
-      if (code !== 1 && now() - asked > patience) return fail('no picture')
+      if (now() - asked > patience) return fail('no picture')
       if (!playing) return
       const age = now() - state.since
       const phase = phaseAt(current, now())
@@ -207,8 +210,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
 
     // The connection is back, for example after sleep.
     online () {
-      if (!visible || playing) return
+      if (playing) return
       resting = 0
+      retryWait = RETRY_WAIT
+      if (!visible) return
       if (current) load(current)
       else choose()
     },
@@ -226,7 +231,17 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (current === before) load(current)        // rejoin at the live moment
     },
 
-    next (nowHidden = hidden) { hidden = nowHidden; resting = 0; choose(); report() },
+    next (nowHidden = hidden) {
+      hidden = nowHidden
+      resting = 0
+      if (current && (!visible || hidden.includes(current.id))) {   // covered: choose later
+        player.close()
+        current = null
+        playing = false
+      }
+      choose()
+      report()
+    },
     setAurora (forecast) { cells = auroraCells(forecast) },
     ranked
   }
