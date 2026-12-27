@@ -1,5 +1,5 @@
-# Temporary: leaves the app running on a real Mac to see how YouTube's answers change with time.
-name: Soak
+# Temporary: measures the app's memory on a real Mac as it changes camera many times.
+name: Memory
 on:
   push:
     branches: [claude/sleepy-bardeen-xdu844]
@@ -8,22 +8,72 @@ permissions:
 jobs:
   mac:
     runs-on: macos-latest
-    timeout-minutes: 200
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        minutes: [20, 60, 150]
+        design: [new, old, webview, page]
     steps:
       - uses: actions/checkout@v4
-      # One question every two minutes, whatever the answer was.
-      - run: |
-          sed -i '' -e 's/^const STREAK = 5 /const STREAK = 1 /' -e 's/^const RETRY_WAIT = 60e3 /const RETRY_WAIT = 120e3 /' -e 's/^const RETRY_WAIT_MAX = 30 \* 60e3/const RETRY_WAIT_MAX = 120e3/' wallpaper.js
-          grep -nE '^const (STREAK|RETRY)' wallpaper.js
-          sw_vers
-          ./install.sh > /dev/null
-      - run: sleep $((60 * ${{ matrix.minutes }}))
+        with: { fetch-depth: 0 }
+      - name: One camera every few seconds
+        run: |
+          [ ${{ matrix.design }} != old ] || git checkout origin/main -- wallpaper.html wallpaper.js WebcamWallpaper.swift install.sh
+          python3 - ${{ matrix.design }} <<'P'
+          import re, sys
+          design = sys.argv[1]
+          js = open('wallpaper.js').read()
+          wait = '1e12' if design in ('webview', 'page') else '1e3'
+          for name, value in {'STREAK': '1', 'COOLDOWN': '1e3', 'COOLDOWN_MAX': '1e3', 'RETRY_WAIT': wait, 'RETRY_WAIT_MAX': wait, 'DWELL': '6e3', 'REPEAT': '60e3'}.items():
+              js, n = re.subn(rf'^const {name} = .*?(?= //|$)', f'const {name} = {value} ', js, flags=re.M)
+              assert n == 1, name
+          open('wallpaper.js', 'w').write(js)
+          s = open('WebcamWallpaper.swift').read()
+          extra = '''
+                  Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { _ in
+                      let store = self.web.configuration.websiteDataStore
+                      store.httpCookieStore.getAllCookies { c in log("COOKIES: " + c.map { $0.domain + "/" + $0.name }.joined(separator: " ")) }
+                      store.fetchDataRecords(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes()) { r in log("STORED: " + r.map { $0.displayName + " " + $0.dataTypes.joined(separator: ",") }.joined(separator: " | ")) }
+                  }
+          '''
+          if design == 'page':
+              extra += 'Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in self.loadPage() }\n'
+          if design == 'webview':
+              extra += '''Timer.scheduledTimer(withTimeInterval: 6, repeats: true) { _ in
+                      self.web.removeFromSuperview()
+                      self.web = WKWebView(frame: self.window.contentView!.bounds, configuration: config)
+                      self.web.autoresizingMask = [.width, .height]
+                      self.web.navigationDelegate = self
+                      self.window.contentView!.addSubview(self.web)
+                      self.loadPage()
+                  }
+          '''
+          a = '        window.orderBack(nil)\n'
+          assert s.count(a) == 1
+          s = s.replace(a, a + extra)
+          open('WebcamWallpaper.swift', 'w').write(s)
+          P
+          grep -nE '^const (STREAK|COOLDOWN|RETRY|DWELL|REPEAT)' wallpaper.js
+          ./install.sh | tail -3
+      - name: Memory
+        run: |
+          log=~/.local/share/iss-wallpaper/webcam.log
+          for i in $(seq 0 20); do
+            n=$(grep -cE 'SKIP|NOW' "$log" || true)
+            echo "== ${i}x30s, cameras tried: $n"
+            for p in $(pgrep -f 'com.apple.WebKit|WebcamWallpaper'); do
+              echo "   $(ps -o rss=,comm= -p $p | awk '{printf "%d MB rss %s", $1/1024, $2}' | sed 's#/.*/##') | $(sudo footprint $p 2>/dev/null | grep -oE 'Footprint: [0-9.]+ [KMG]B' | head -1)"
+            done
+            sleep 30
+          done
+          echo "== after simulated memory pressure"; sudo memory_pressure -S -l warn > /dev/null 2>&1 || true; sleep 20
+          for p in $(pgrep -f 'com.apple.WebKit'); do echo "   $(ps -o rss=,comm= -p $p | awk '{printf "%d MB rss %s", $1/1024, $2}' | sed 's#/.*/##') | $(sudo footprint $p 2>/dev/null | grep -oE 'Footprint: [0-9.]+ [KMG]B' | head -1)"; done
       - if: always()
         run: |
           log=~/.local/share/iss-wallpaper/webcam.log
-          grep -vE '^\S+ \S+ WARN' "$log" || true
-          echo "answers:"; grep -oE 'YouTube error [0-9]+|no picture|NOW' "$log" | sort | uniq -c
+          head -12 "$log"; grep -E 'COOKIES|STORED' "$log" | sort -u -k3 | head -12; grep -v 'COOKIES\|STORED' "$log" | tail -8
+          grep -oE 'YouTube error [0-9]+|no picture|NOW|stopped' "$log" | sort | uniq -c
+          screencapture -x desktop.png || true
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: "desktop-${{ matrix.design }}", path: desktop.png }
