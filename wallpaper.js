@@ -10,8 +10,8 @@ const COOLDOWN_MAX = 24 * 3600e3
 const START_LIMIT = 60e3           // still buffering after this long
 const SILENT_LIMIT = 20e3          // stopped or never started, without telling us
 const STREAK = 5                   // this many failures in a row: not the cameras' fault
-const RETRY_WAIT = 60e3            // then wait, doubling up to half an hour
-const RETRY_WAIT_MAX = 30 * 60e3
+const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
+const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -79,7 +79,7 @@ function score (cam, ts, cells = {}, state = null) {
   return s
 }
 
-function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {}, show = () => {} }) {
+function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {} }) {
   state = { shown: {}, cooldown: {}, fails: {}, ...state }
   let cells = {}
   let current = null                               // the camera loaded in the player
@@ -103,8 +103,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     asked = now()
-    show(true)
-    player.loadVideoById(cam.youtube)
+    player.open(cam.youtube)
   }
 
   function choose () {
@@ -129,7 +128,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
 
   function fail (why) {
     if (!current) return
-    show(false)                                    // never leave YouTube's error on the desktop
+    player.close()                                 // never leave YouTube's error on the desktop
     const id = current.id
     const n = state.fails[id] = (state.fails[id] || 0) + 1
     const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
@@ -161,7 +160,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         return carryOn ? load(last) : choose()
       }
       // YouTube does not always say when it stops, so look for ourselves.
-      const code = player.getPlayerState()
+      const code = player.state()
       if (playing && code === 1) asked = now()
       if (code !== 1 && now() - asked > (code === 3 ? START_LIMIT : SILENT_LIMIT)) return fail('no picture')
       if (!playing) return
@@ -196,23 +195,31 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         log(`NOW: ${current.name}`)
       }
       report()
-      if (!visible) player.pauseVideo()
+      if (!visible) player.pause()
     },
 
-    // YouTube's onError: 100 gone, 101/150/152 refused, 153 app identity missing.
+    // YouTube's onError: 100 gone, 101/150 refused, 152/153 player not recognised.
     onError (code) {
       fail(`YouTube error ${code}`)
+    },
+
+    // The connection is back, for example after sleep.
+    online () {
+      if (!visible || playing) return
+      resting = 0
+      if (current) load(current)
+      else choose()
     },
 
     // YouTube does not allow playing out of sight, and it would waste power.
     setVisible (v) {
       if (v === visible) return
       visible = v
-      if (!v) { hiddenAt = now(); return player.pauseVideo() }
+      if (!v) { hiddenAt = now(); return player.pause() }
       const away = now() - hiddenAt
       asked = now()
       if (!current) choose()
-      else if (away < RELOAD_AFTER) player.playVideo()
+      else if (away < RELOAD_AFTER) player.play()
       else if (now() - state.since >= DWELL || score(current, now(), cells) < MIN_SCORE) choose()
       else load(current)                           // rejoin at the live moment
     },

@@ -43,6 +43,7 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
         web.navigationDelegate = self
         window.contentView!.addSubview(web)
         window.orderBack(nil)
+        log("started, version \(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") ?? "unknown")")
         loadPage()
 
         let center = NotificationCenter.default

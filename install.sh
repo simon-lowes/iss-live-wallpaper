@@ -10,6 +10,7 @@ APP="$DATA_DIR/WebcamWallpaper.app"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 LABEL="com.simonlowes.webcam-wallpaper"
 UID_NUM=$(id -u)
+VERSION="$(git -C "$SCRIPT_DIR" log -1 --format='%h of %cs' 2>/dev/null || echo unknown)"
 
 echo "Live Webcam Wallpaper — Install"
 echo "==============================="
@@ -40,6 +41,8 @@ cat > "$APP/Contents/Info.plist" << EOF
     <string>WebcamWallpaper</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>CFBundleVersion</key>
+    <string>${VERSION}</string>
     <key>LSUIElement</key>
     <true/>
 </dict>
