@@ -10,6 +10,7 @@ APP="$DATA_DIR/WebcamWallpaper.app"
 AGENT_DIR="$HOME/Library/LaunchAgents"
 LABEL="com.simonlowes.webcam-wallpaper"
 UID_NUM=$(id -u)
+VERSION="$(git -C "$SCRIPT_DIR" log -1 --format='%h of %cs' 2>/dev/null || echo unknown)"
 
 echo "Live Webcam Wallpaper — Install"
 echo "==============================="
@@ -40,6 +41,8 @@ cat > "$APP/Contents/Info.plist" << EOF
     <string>WebcamWallpaper</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>WallpaperVersion</key>
+    <string>${VERSION}</string>
     <key>LSUIElement</key>
     <true/>
 </dict>
@@ -48,6 +51,7 @@ EOF
 codesign --force --sign - "$APP"
 install -m 755 "$SCRIPT_DIR/webcam-wallpaper" "$BIN_DIR/webcam-wallpaper"
 echo "  Installed: $APP"
+echo "  Version: $VERSION"
 
 cat > "$AGENT_DIR/$LABEL.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -120,9 +124,16 @@ load_agent "$AGENT_DIR/$LABEL.plist"
 echo ""
 echo "Done! The first view should appear within a few seconds."
 echo ""
-echo "  ~/.local/bin/webcam-wallpaper now    # where is this?"
+echo "  ~/.local/bin/webcam-wallpaper now    # where is this"
 echo "  ~/.local/bin/webcam-wallpaper next   # show me somewhere else"
 echo "  ~/.local/bin/webcam-wallpaper hide   # never show this one again"
 echo "  ~/.local/bin/webcam-wallpaper open   # watch it on YouTube"
 echo "  tail -20 ~/.local/share/iss-wallpaper/webcam.log"
 echo ""
+# An outdated copy installs without complaint, and brings back what was fixed since.
+GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND='ssh -o BatchMode=yes' git -C "$SCRIPT_DIR" fetch -q origin main 2>/dev/null || true
+if [ -n "$(git -C "$SCRIPT_DIR" log -1 --format=%h HEAD..origin/main 2>/dev/null || true)" ]; then
+    echo "NOTE: this is not the newest version. To get it:"
+    echo "  git checkout main && git pull && ./install.sh"
+    echo ""
+fi

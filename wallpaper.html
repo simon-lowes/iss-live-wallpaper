@@ -1,8 +1,8 @@
 <!doctype html>
 <meta charset="utf-8">
 <meta name="referrer" content="strict-origin-when-cross-origin">
-<style>html,body,iframe,#player{margin:0;border:0;width:100%;height:100%;background:#000;overflow:hidden;display:block}</style>
-<div id="player"></div>
+<style>html,body,#view,iframe{margin:0;border:0;width:100%;height:100%;background:#000;overflow:hidden;display:block}</style>
+<div id="view"></div>
 <script>/*WALLPAPER_JS*/</script>
 <script>
 // Filled in by the Mac app: {cams, state, hidden}
@@ -10,49 +10,81 @@ const DATA = /*DATA*/null
 const send = m => window.webkit?.messageHandlers.app.postMessage(m)
 let wallpaper, pendingVisible = true
 
+// Every camera gets a new YouTube player. A player collects its proof of which app it
+// is in only once, when it opens. In other projects, one that stayed open for weeks
+// ended up showing "This video is unavailable, error code 152 - 18" for every video.
+let yt = null
+const player = {
+  open (id) {
+    player.close()
+    const view = document.getElementById('view')
+    view.replaceChildren(document.createElement('div'))
+    const mine = yt = new YT.Player(view.children[0], {
+      width: '100%',
+      height: '100%',
+      videoId: id,
+      playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, playsinline: 1, origin: location.origin },
+      events: {
+        onReady () {
+          if (mine !== yt) return
+          mine.mute()
+          if (pendingVisible) mine.playVideo()
+          else mine.pauseVideo()                   // it would start by itself
+        },
+        onStateChange: e => mine === yt && wallpaper.onState(e.data, mine.getVideoData?.()),
+        onError: e => mine === yt && wallpaper.onError(e.data)
+      }
+    })
+  },
+  close () {
+    yt?.destroy()
+    yt = null
+    document.getElementById('view').replaceChildren()
+  },
+  // A player has these only once it has loaded.
+  play: () => yt?.playVideo?.(),
+  pause: () => yt?.pauseVideo?.(),
+  state: () => yt?.getPlayerState?.(),
+  video: () => yt?.getVideoData?.()
+}
+
 function onYouTubeIframeAPIReady () {
-  const player = new YT.Player('player', {
-    width: '100%',
-    height: '100%',
-    playerVars: { autoplay: 1, mute: 1, controls: 0, disablekb: 1, playsinline: 1, origin: location.origin },
-    events: {
-      onReady () {
-        player.mute()
-        wallpaper = createWallpaper({
-          ...DATA,
-          player,
-          log: text => send({ log: text }),
-          show: v => { player.getIframe().style.visibility = v ? 'visible' : 'hidden' },
-          save (state, cam, ranked) {
-            send({
-              state: JSON.stringify(state),
-              now: cam ? [cam.name, cam.credit, `https://www.youtube.com/watch?v=${cam.youtube}`, cam.id].join('\n') + '\n' : '',
-              list: ranked.map(([s, c]) => `${s.toFixed(2)}  ${c.name}`).join('\n') + '\n'
-            })
-          }
-        })
-        send({ log: 'player ready' })
-        wallpaper.setVisible(pendingVisible)
-        const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
-          .catch(() => send({ log: 'WARN: no aurora forecast' }))
-        aurora()
-        setInterval(aurora, AURORA_AGE)
-        wallpaper.tick()
-        setInterval(() => wallpaper.tick(), 5000)
-      },
-      onStateChange: e => wallpaper?.onState(e.data, player.getVideoData?.()),
-      onError: e => wallpaper?.onError(e.data)
+  if (wallpaper) return
+  wallpaper = createWallpaper({
+    ...DATA,
+    player,
+    log: text => send({ log: text }),
+    save (state, cam, ranked) {
+      send({
+        state: JSON.stringify(state),
+        now: cam ? [cam.name, cam.credit, `https://www.youtube.com/watch?v=${cam.youtube}`, cam.id].join('\n') + '\n' : '',
+        list: ranked.map(([s, c]) => `${s.toFixed(2)}  ${c.name}`).join('\n') + '\n'
+      })
     }
   })
+  send({ log: 'YouTube loaded' })
+  wallpaper.setVisible(pendingVisible)
+  const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
+    .catch(() => send({ log: 'WARN: no aurora forecast' }))
+  aurora()
+  setInterval(aurora, AURORA_AGE)
+  wallpaper.tick()
+  setInterval(() => wallpaper.tick(), 5000)
 }
 function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v) }
 function next (hidden) { wallpaper?.next(hidden) }
+addEventListener('online', () => wallpaper?.online())
 
-// Offline at login: keep trying to fetch YouTube's player.
-(function loadApi () {
+// Offline at login: keep trying to fetch YouTube's player. This script loads a second
+// one, and tries that only once, so start afresh each time.
+function loadApi () {
+  if (wallpaper) return
+  window.YT = undefined
   const s = document.createElement('script')
   s.src = 'https://www.youtube.com/iframe_api'
-  s.onerror = () => { s.remove(); setTimeout(loadApi, 15000) }
+  s.onerror = () => s.remove()
   document.head.append(s)
-})()
+  setTimeout(loadApi, 15000)
+}
+loadApi()
 </script>

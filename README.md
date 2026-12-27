@@ -2,7 +2,7 @@
 
 The most beautiful live view on Earth right now, as your Mac's desktop wallpaper.
 
-Forty-six public webcams, from Everest and Mount Fuji to Sydney Harbour, Pacific
+Forty-four public webcams, from Everest and Mount Fuji to Sydney Harbour, Pacific
 beaches, coral reefs and the northern lights. The wallpaper works out where the
 light is good at this moment, plays that camera live in YouTube's own embedded
 player, and moves on about every 20 minutes.
@@ -26,15 +26,21 @@ version, and turns off the `space/` wallpaper if that is running, because the tw
 would draw over each other. `./uninstall.sh` removes everything.
 
 ```bash
-webcam-wallpaper now     # where is this?
-webcam-wallpaper next    # show me somewhere else
-webcam-wallpaper list    # the cameras, best first
-webcam-wallpaper open    # watch the current one on YouTube
-webcam-wallpaper hide    # never show the current one again
+~/.local/bin/webcam-wallpaper now     # where is this
+~/.local/bin/webcam-wallpaper next    # show me somewhere else
+~/.local/bin/webcam-wallpaper list    # the cameras, best first
+~/.local/bin/webcam-wallpaper open    # watch the current one on YouTube
+~/.local/bin/webcam-wallpaper hide    # never show the current one again
 ```
 
-The command is installed in `~/.local/bin`. The log is
-`~/.local/share/iss-wallpaper/webcam.log`.
+The log is `~/.local/share/iss-wallpaper/webcam.log`.
+
+Merging a change on GitHub does not update your Mac. To update, run this in the
+same folder:
+
+```bash
+git checkout main && git pull && ./install.sh
+```
 
 ## How it chooses
 
@@ -44,10 +50,12 @@ The command is installed in `~/.local/bin`. The log is
 2. **Beauty and variety.** Each camera has a beauty rating and best months. A
    place that has just been shown steps back for six hours, and two similar
    scenes rarely follow each other.
-3. **Staying alive.** A stream that is blocked, ended or stuck is rested, for
-   longer each time, and the next one takes over at once. After several failures it
-   returns to a camera that worked recently. If that fails too, the screen goes
-   black, not to an error, and it tries again after a minute.
+3. **Staying alive.** Every camera gets a new YouTube player, because one left open
+   for days can end up refused ("Error code: 152 - 18"). A stream that is blocked,
+   ended or stuck is rested, for longer each time, and the next one takes over at
+   once. After several failures it returns to a camera that worked recently. If that
+   fails too, the screen goes black, not to an error, and it tries again after a
+   minute, then after longer waits of up to ten minutes.
 
 Cameras live in `webcams.json`, one per line, with every field explained at the
 top. Re-run `install.sh` after editing it. How they were chosen:

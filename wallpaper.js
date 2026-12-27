@@ -7,11 +7,11 @@ const DWELL = 20 * 60e3            // time on one view (up to double for a sunse
 const REPEAT = 6 * 3600e3          // a view regains full appeal this long after showing
 const COOLDOWN = 15 * 60e3         // rest a broken stream; doubles each time it fails
 const COOLDOWN_MAX = 24 * 3600e3
-const START_LIMIT = 60e3           // still buffering after this long
-const SILENT_LIMIT = 20e3          // stopped or never started, without telling us
+const START_LIMIT = 90e3           // no picture after this long (may include an advert)
+const SILENT_LIMIT = 20e3          // stopped or never loaded, without telling us
 const STREAK = 5                   // this many failures in a row: not the cameras' fault
-const RETRY_WAIT = 60e3            // then wait, doubling up to half an hour
-const RETRY_WAIT_MAX = 30 * 60e3
+const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
+const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -75,11 +75,11 @@ function score (cam, ts, cells = {}, state = null) {
   const shown = state.shown[cam.id]
   if (shown !== undefined) s *= 0.15 + 0.85 * Math.min(1, Math.max(0, ts - shown) / REPEAT)
   if (cam.kind === state.lastKind) s *= 0.8        // variety
-  s *= 0.7 ** (state.fails[cam.id] || 0)           // prefer cameras that work
+  s *= 0.7 ** Math.min(2, state.fails[cam.id] || 0)   // prefer cameras that work
   return s
 }
 
-function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {}, show = () => {} }) {
+function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, random = Math.random, save = () => {}, log = () => {} }) {
   state = { shown: {}, cooldown: {}, fails: {}, ...state }
   let cells = {}
   let current = null                               // the camera loaded in the player
@@ -103,8 +103,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     asked = now()
-    show(true)
-    player.loadVideoById(cam.youtube)
+    player.open(cam.youtube)
   }
 
   function choose () {
@@ -124,12 +123,12 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     }
     if (best) load(best[1])
     else if (current && playing) state.since = now()   // nothing better: stay put
-    else resting = now() + RETRY_WAIT
+    else if (!current) resting = now() + RETRY_WAIT
   }
 
   function fail (why) {
     if (!current) return
-    show(false)                                    // never leave YouTube's error on the desktop
+    player.close()                                 // never leave YouTube's error on the desktop
     const id = current.id
     const n = state.fails[id] = (state.fails[id] || 0) + 1
     const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
@@ -155,15 +154,20 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     tick () {
       if (!visible || now() < resting) return
       if (!current) {
-        const last = cams.find(c => c.id === state.current)   // carry on after a restart
-        const carryOn = starting && last && !hidden.includes(last.id) && now() - state.since < DWELL
+        const last = ranked().map(o => o[1]).find(c => c.id === state.current)
+        const carryOn = starting && last && now() - state.since < DWELL   // after a restart
         starting = false
         return carryOn ? load(last) : choose()
       }
-      // YouTube does not always say when it stops, so look for ourselves.
-      const code = player.getPlayerState()
-      if (playing && code === 1) asked = now()
-      if (code !== 1 && now() - asked > (code === 3 ? START_LIMIT : SILENT_LIMIT)) return fail('no picture')
+      // YouTube's messages can get lost, so look for ourselves as well.
+      const code = player.state()
+      const video = player.video() || {}
+      if (code === 1 && !playing) return this.onState(code, video)
+      if (code === 1) asked = now()
+      else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
+      // During an advert it keeps saying "not started" (-1) or "buffering" (3).
+      const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
+      if (now() - asked > patience) return fail('no picture')
       if (!playing) return
       const age = now() - state.since
       const phase = phaseAt(current, now())
@@ -185,7 +189,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // A finished stream lives on as an ordinary recording. isLive is not in
       // YouTube's documentation, so only a clear "false" counts.
       if (video.isLive === false && video.author) return fail('no longer live')
-      const arrived = state.current !== current.id || !(now() - state.since < 2 * DWELL)
+      const arrived = failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL)
       playing = true
       failed = []
       retryWait = RETRY_WAIT
@@ -196,28 +200,48 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         log(`NOW: ${current.name}`)
       }
       report()
-      if (!visible) player.pauseVideo()
+      if (!visible) player.pause()
     },
 
-    // YouTube's onError: 100 gone, 101/150/152 refused, 153 app identity missing.
+    // YouTube's onError: 100 gone, 101/150 refused, 152/153 player not recognised.
     onError (code) {
       fail(`YouTube error ${code}`)
+    },
+
+    // The connection is back, for example after sleep.
+    online () {
+      if (playing) return
+      resting = 0
+      retryWait = RETRY_WAIT
+      if (!visible) return
+      if (current) load(current)
+      else choose()
     },
 
     // YouTube does not allow playing out of sight, and it would waste power.
     setVisible (v) {
       if (v === visible) return
       visible = v
-      if (!v) { hiddenAt = now(); return player.pauseVideo() }
-      const away = now() - hiddenAt
+      if (!v) { hiddenAt = now(); return player.pause() }
+      const before = current
       asked = now()
-      if (!current) choose()
-      else if (away < RELOAD_AFTER) player.playVideo()
-      else if (now() - state.since >= DWELL || score(current, now(), cells) < MIN_SCORE) choose()
-      else load(current)                           // rejoin at the live moment
+      if (!current) return this.tick()
+      if (now() - hiddenAt < RELOAD_AFTER) return player.play()
+      if (now() - state.since >= DWELL || score(current, now(), cells) < MIN_SCORE) choose()
+      if (current === before) load(current)        // rejoin at the live moment
     },
 
-    next (nowHidden = hidden) { hidden = nowHidden; resting = 0; choose(); report() },
+    next (nowHidden = hidden) {
+      hidden = nowHidden
+      resting = 0
+      if (current && (!visible || hidden.includes(current.id))) {   // covered: choose later
+        player.close()
+        current = null
+        playing = false
+      }
+      choose()
+      report()
+    },
     setAurora (forecast) { cells = auroraCells(forecast) },
     ranked
   }

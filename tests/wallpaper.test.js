@@ -12,18 +12,24 @@ const NOON = Date.UTC(2026, 5, 21, 12)
 const cam = (n, beauty = 9) => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty })
 
 function setup (opts = {}) {
-  const t = { now: NOON, calls: [], logs: [], saved: null, code: 1, shown: false }
+  const t = { now: NOON, calls: [], logs: [], saved: null, onScreen: null }
   t.w = createWallpaper({
     cams: [cam(1, 10), cam(2, 8), cam(3, 6), cam(4, 5)],
-    show: v => { t.shown = v },
-    player: Object.fromEntries(['loadVideoById', 'playVideo', 'pauseVideo'].map(f => [f, (...a) => t.calls.push([f, ...a].join(' '))]).concat([['getPlayerState', () => t.code]])),
+    player: {
+      open: id => { t.calls.push(`open ${id}`); Object.assign(t, { onScreen: id, code: undefined, video: { video_id: id } }) },
+      close: () => { t.onScreen = null },
+      play: () => t.calls.push('play'),
+      pause: () => t.calls.push('pause'),
+      state: () => t.code,
+      video: () => t.video
+    },
     now: () => t.now,
     random: () => 0.5,
     log: m => t.logs.push(m),
     save: (state, now) => { t.saved = { state: structuredClone(state), now: now?.id } },
     ...opts
   })
-  t.play = (n, extra) => t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra })
+  t.play = (n, extra) => { t.code = 1; t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra }) }
   t.wait = ms => { t.now += ms; t.w.tick() }
   t.last = () => t.calls.at(-1)
   return t
@@ -65,13 +71,13 @@ test('somewhere good is available every hour of the year', () => {
 test('plays the best view, then moves on after 20 minutes', () => {
   const t = setup()
   t.w.tick()
-  assert.equal(t.last(), 'loadVideoById vid1')
+  assert.equal(t.last(), 'open vid1')
   t.play(1)
   assert.equal(t.saved.now, 'c1')
   t.wait(19 * MIN)
   assert.equal(t.calls.length, 1)
   t.wait(2 * MIN)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
 })
 
 test('a sunset gets twice as long', () => {
@@ -83,23 +89,23 @@ test('a sunset gets twice as long', () => {
   t.wait(21 * MIN)
   assert.equal(t.calls.length, 1)
   t.wait(20 * MIN)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
 })
 
 test('blocked, ended and no-longer-live streams are skipped and rested longer each time', () => {
   const t = setup()
   t.w.tick()
   t.w.onError(150)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
   t.play(2, { isLive: false })
-  assert.equal(t.last(), 'loadVideoById vid3')
+  assert.equal(t.last(), 'open vid3')
   t.play(3)
   t.w.onState(0, { video_id: 'vid3' })
-  assert.equal(t.last(), 'loadVideoById vid4')
+  assert.equal(t.last(), 'open vid4')
   assert.equal(t.saved.state.cooldown.c1, NOON + 15 * MIN)
   t.play(4)
   t.wait(21 * MIN)
-  assert.equal(t.last(), 'loadVideoById vid1')
+  assert.equal(t.last(), 'open vid1')
   t.w.onError(150)
   assert.equal(t.saved.state.cooldown.c1, t.now + 30 * MIN)
 })
@@ -118,7 +124,7 @@ test('when everything fails, it backs off instead of trying every camera', () =>
   for (let i = 0; i < 20; i++) t.w.onError(150)
   assert.equal(t.calls.length, 5)
   assert.ok(Object.values(t.saved.state.fails).every(n => n === 0))
-  assert.equal(t.shown, false) // no error left on the desktop
+  assert.equal(t.onScreen, null) // no error left on the desktop
   t.wait(MIN / 2)
   assert.equal(t.calls.length, 5)
   t.wait(MIN)
@@ -130,12 +136,32 @@ test('when everything fails, it backs off instead of trying every camera', () =>
   assert.equal(t.calls.length, 11)
 })
 
-test('silent cameras count as failures too', () => {
+test('an advert is not mistaken for a broken camera', () => {
   const t = setup()
-  t.code = -1
   t.w.tick()
-  t.wait(MIN / 2)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  t.code = -1                                      // what YouTube reports while one plays
+  t.wait(80e3)
+  assert.equal(t.calls.length, 1)
+  t.wait(20e3)                                     // too long for an advert
+  assert.equal(t.last(), 'open vid2')
+})
+
+test('a camera that never loads is given up, also when it is the only one', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.w.tick(); t.w.next()
+  t.wait(25e3)
+  assert.equal(t.onScreen, null)
+})
+
+test('what YouTube does not report is noticed anyway', () => {
+  const t = setup()
+  t.w.tick()
+  t.code = -1; t.video.errorCode = 'embedder.identity.denied'   // error 152
+  t.wait(5e3)
+  assert.equal(t.last(), 'open vid2')
+  t.code = 1
+  t.wait(5e3)
+  assert.equal(t.saved.now, 'c2')
 })
 
 test('a stream that stalls while playing is replaced', () => {
@@ -146,40 +172,40 @@ test('a stream that stalls while playing is replaced', () => {
   t.wait(MIN)
   assert.equal(t.calls.length, 1)
   t.wait(MIN)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
 })
 
 test('never plays out of sight, and returns to the live moment', () => {
   const t = setup()
   t.w.tick(); t.play(1)
   t.w.setVisible(false)
-  assert.equal(t.last(), 'pauseVideo')
+  assert.equal(t.last(), 'pause')
   t.wait(MIN)
-  assert.equal(t.last(), 'pauseVideo')
+  assert.equal(t.last(), 'pause')
   t.w.setVisible(true)
-  assert.equal(t.last(), 'playVideo')
+  assert.equal(t.last(), 'play')
   t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true)
-  assert.equal(t.last(), 'loadVideoById vid1')
+  assert.equal(t.last(), 'open vid1')
   t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
 })
 
 test('a stream that starts after being covered is paused', () => {
   const t = setup()
   t.w.tick(); t.w.setVisible(false); t.play(1)
-  assert.equal(t.last(), 'pauseVideo')
+  assert.equal(t.last(), 'pause')
 })
 
 test('next moves on, hidden cameras stay away, and a restart carries on', () => {
   const t = setup()
   t.w.tick(); t.play(1)
   t.w.next(['c2'])
-  assert.equal(t.last(), 'loadVideoById vid3')
+  assert.equal(t.last(), 'open vid3')
   t.play(3)
   const again = setup({ state: t.saved.state })
   again.now = NOON + 5 * MIN
   again.w.tick()
-  assert.equal(again.last(), 'loadVideoById vid3')
+  assert.equal(again.last(), 'open vid3')
 })
 
 test('nothing worth showing: waits instead of looping', () => {
@@ -195,8 +221,7 @@ test('an error is hidden and replaced at once, whatever its code', () => {
     const t = setup()
     t.w.tick(); t.play(1); t.wait(MIN)
     t.w.onError(code)
-    assert.equal(t.last(), 'loadVideoById vid2')
-    assert.equal(t.shown, true)
+    assert.equal(t.onScreen, 'vid2')
   }
 })
 
@@ -204,19 +229,84 @@ test('after four bad cameras it returns to one that worked', () => {
   const t = setup({ cams: Array.from({ length: 9 }, (_, i) => cam(i, 10 - i)) })
   t.w.tick(); t.play(0)
   t.w.next()
-  for (let i = 1; i <= 4; i++) { assert.equal(t.last(), `loadVideoById vid${i}`); t.w.onError(152) }
-  assert.equal(t.last(), 'loadVideoById vid0')
+  for (let i = 1; i <= 4; i++) { assert.equal(t.last(), `open vid${i}`); t.w.onError(152) }
+  assert.equal(t.last(), 'open vid0')
   t.play(0)
-  assert.equal(t.shown, true)
+  assert.equal(t.onScreen, 'vid0')
   assert.equal(t.saved.state.fails.c1, 1) // the bad ones stay marked
+})
+
+test('back at the camera that works, it stays for a full turn', () => {
+  const t = setup({ cams: Array.from({ length: 12 }, (_, i) => cam(i, 10 - i / 2)) })
+  t.w.tick(); t.play(0)
+  t.wait(21 * MIN)
+  for (let i = 0; i < 4; i++) t.w.onError(150)
+  assert.equal(t.last(), 'open vid0')
+  t.play(0)
+  const n = t.calls.length
+  t.wait(5e3); t.wait(10 * MIN)
+  assert.equal(t.calls.length, n)
+})
+
+test('a camera that failed often still gets another chance', () => {
+  const t = setup({ cams: [cam(1, 8)], state: { fails: { c1: 9 } } })
+  t.w.tick()
+  assert.equal(t.last(), 'open vid1')
+})
+
+test('a restart does not return to a camera that is being rested', () => {
+  const t = setup({ state: { current: 'c1', since: NOON - MIN, cooldown: { c1: NOON + 10 * MIN } } })
+  t.w.tick()
+  assert.equal(t.last(), 'open vid2')
+})
+
+test('the only camera left starts again after the desktop was covered for long', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'open vid1')
+})
+
+test('when the connection returns, a rest ends early', () => {
+  const t = setup({ cams: Array.from({ length: 25 }, (_, i) => cam(i)) })
+  const refuse = () => { for (let i = 0; i < 5; i++) t.w.onError(5) }
+  t.w.tick(); refuse(); t.wait(MIN); refuse()
+  t.w.setVisible(false); t.w.setVisible(true)
+  assert.equal(t.onScreen, null)                   // being uncovered does not end it
+  t.w.online()
+  assert.ok(t.onScreen)
+  refuse(); t.wait(MIN)
+  assert.ok(t.onScreen)                            // the waits start from one minute again
+  refuse()
+  t.w.setVisible(false); t.w.online()
+  assert.equal(t.onScreen, null)                   // nobody can see it
+  t.w.setVisible(true)
+  assert.ok(t.onScreen)
+})
+
+test('next and hide also work while the desktop is covered', () => {
+  for (const hidden of [[], ['c1']]) {
+    const t = setup()
+    t.w.tick(); t.play(1)
+    t.w.setVisible(false); t.w.next(hidden)
+    assert.equal(t.onScreen, null)
+    t.w.setVisible(true)
+    assert.equal(t.last(), 'open vid2')
+  }
+})
+
+test('a hidden camera goes away even if there is no other', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.w.tick(); t.play(1); t.w.next(['c1'])
+  assert.equal(t.onScreen, null)
 })
 
 test('a player that stops without an error is replaced', () => {
   const t = setup()
   t.w.tick(); t.play(1); t.wait(MIN)
-  t.code = -1
+  t.code = 2
   t.wait(5e3)
   assert.equal(t.calls.length, 1)
   t.wait(20e3)
-  assert.equal(t.last(), 'loadVideoById vid2')
+  assert.equal(t.last(), 'open vid2')
 })

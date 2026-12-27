@@ -10,6 +10,8 @@ Americas; Africa, Asia and Oceania.
 - **29 were not**: the channel uploads cover art, which hides the live picture. They
   were chosen on subject and operator. If one disappoints, use `webcam-wallpaper hide`.
 - Camera movement and true resolution were not checked.
+- **Two were removed** on 2026-12-27, Kabira Bay and Lower Manhattan (Slow New York).
+  Their channels start a new stream with a new id about every twelve hours.
 
 Beauty scores, light preferences and best months are judgement. Coordinates are
 approximate, which is accurate enough for sun position.
