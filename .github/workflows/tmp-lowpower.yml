@@ -1,0 +1,32 @@
+name: Temporary - Low Power Mode
+on:
+  push:
+    branches: [claude/sleepy-bardeen-xdu844]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - run: sw_vers; sysctl -n hw.model; pmset -g; pmset -g cap; csrutil status
+      - name: Can this machine enter Low Power Mode?
+        run: |
+          cat > /tmp/s.swift <<'S'
+          import Foundation
+          print("isLowPowerModeEnabled:", ProcessInfo.processInfo.isLowPowerModeEnabled)
+          S
+          swiftc -o /tmp/s /tmp/s.swift
+          /tmp/s
+          sudo pmset -a lowpowermode 1; echo "pmset said $?"; sleep 2; pmset -g | grep -i -E 'lowpower|powermode' || echo "no such setting listed"; /tmp/s
+          notifyutil -g com.apple.system.lowpowermode || true
+          sudo pmset -a lowpowermode 0 || true
+      - name: Does it stop videos in a web view like the wallpaper's?
+        run: |
+          swiftc -O -o /tmp/lp tmp-mac/lowpower.swift
+          /tmp/lp tmp-mac/clip.mp4 & p=$!; (sleep 120; kill $p) & wait $p
