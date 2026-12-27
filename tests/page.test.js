@@ -25,7 +25,8 @@ function setup ({ ready = true } = {}) {
         getVideoData: () => ({ video_id: this.asked.at(-1), author: 'x', isLive: true }),
         getIframe: () => ({ style: {} }),
         mute () {},
-        playVideo: () => { this.told = 'play' },
+        // As in Low Power Mode: macOS refuses a start that is not a user action, silently.
+        playVideo: () => { if (t.userAction) this.told = 'play' },
         pauseVideo: () => { this.told = 'pause' }
       })
       this.fire('onReady')
@@ -41,7 +42,13 @@ function setup ({ ready = true } = {}) {
     Date: class extends Date { static now () { return t.now } },
     document: { createElement: element, getElementById: () => view, head: { append: () => t.scripts++ } },
     location: { origin: 'https://example.app' },
-    webkit: { messageHandlers: { app: { postMessage: m => m.log && t.logs.push(m.log) } } },
+    webkit: { messageHandlers: { app: { postMessage: m => {
+      if (m.log) t.logs.push(m.log)
+      if (!m.play) return
+      t.userAction = true                          // what the Mac app runs counts as one
+      page.play()
+      t.userAction = false
+    } } } },
     fetch: () => Promise.reject(new Error('offline')),
     addEventListener: (name, f) => { t.on[name] = f },
     setInterval: f => t.repeat = f,
@@ -98,6 +105,21 @@ test('a loaded player is told to play, unless the desktop is covered', () => {
   t.page.next()
   t.page.setVisible(false)
   assert.equal(t.players[1].ready().told, 'pause')     // it would start by itself
+})
+
+test('a player that stands still is started again, but not while it loads', () => {
+  const t = setup()
+  const [player] = t.players
+  player.ready()
+  for (const [state, told] of [[-1, 'play'], [5, 'play'], [3, ''], [1, ''], [2, 'play']]) {
+    player.told = ''
+    t.state = state
+    t.repeat()
+    assert.equal(player.told, told, `state ${state}`)
+  }
+  t.page.setVisible(false)
+  t.repeat()
+  assert.equal(player.told, 'pause')
 })
 
 test('YouTube’s script is fetched until all of it has arrived', () => {

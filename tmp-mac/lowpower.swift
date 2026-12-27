@@ -48,12 +48,12 @@ final class T: NSObject, NSApplicationDelegate, WKScriptMessageHandler {
         let state = { print("   Low Power Mode according to macOS: \(ProcessInfo.processInfo.isLowPowerModeEnabled)") }
         steps = [
             ("1 normal: open player A", js("open('A')")), ("  A: play, no user action", js("later(() => tell('A','play'))")), ("  A?", js("tell('A','state')")),
-            ("2 switch Low Power Mode ON", { sh("sudo pmset -a lowpowermode 1; pmset -g | grep -i lowpower"); state() }), ("", state), ("  A?", js("tell('A','state')")),
+            ("2 switch Low Power Mode ON", { sh("tmp-mac/lpm.sh on"); RunLoop.main.run(until: Date() + 1); state(); if !ProcessInfo.processInfo.isLowPowerModeEnabled { let pid = self.web.value(forKey: "_webProcessIdentifier") as! Int; print("   no effect; changing the answer inside WebKit's process \(pid)"); sh("tmp-mac/lldb.sh \(pid)") } }), ("", state), ("  A?", js("tell('A','state')")),
             ("  A (old element): new video, no user action", js("later(() => tell('A','again'))")), ("  A?", js("tell('A','state')")),
             ("3 open player B (new element)", js("open('B')")), ("  B: play, no user action", js("later(() => tell('B','play'))")), ("  B?", js("tell('B','state')")),
             ("4 B: play as a user action (evaluateJavaScript)", js("tell('B','play')")), ("  B?", js("tell('B','state')")),
             ("  B: new video, no user action", js("later(() => tell('B','again'))")), ("  B?", js("tell('B','state')")),
-            ("5 open player C, still in Low Power Mode, then switch it OFF", js("open('C')")), ("", { sh("sudo pmset -a lowpowermode 0"); state() }), ("", state),
+            ("5 open player C, still in Low Power Mode, then switch it OFF", js("open('C')")), ("", { sh("tmp-mac/lpm.sh off"); state() }), ("", state),
             ("  C: play, no user action", js("later(() => tell('C','play'))")), ("  C?", js("tell('C','state')")),
         ]
     }
