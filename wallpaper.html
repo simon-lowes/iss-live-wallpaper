@@ -32,6 +32,9 @@ const player = {
           else mine.pauseVideo()                   // it would start by itself
         },
         onStateChange: e => mine === yt && wallpaper.onState(e.data, mine.getVideoData?.()),
+        // A start was refused, such as that of the new video with which YouTube repairs a broken
+        // stream. It then says "buffering" for good. Not at once: it makes attempts of its own.
+        onAutoplayBlocked: () => setTimeout(() => mine === yt && player.state() !== 1 && player.play(), 3000),
         onError: e => mine === yt && wallpaper.onError(e.data)
       }
     })
@@ -41,9 +44,9 @@ const player = {
     yt = null
     document.getElementById('view').replaceChildren()
   },
-  // In Low Power Mode, macOS refuses to start a video unless the user asked for it. It wants
-  // that again for every new player, and YouTube does not report the refusal. What the Mac
-  // app runs counts as the user asking, so it makes every start: it answers with play().
+  // In Low Power Mode, macOS refuses to start a video unless the user asked for it, and it
+  // wants that again for every new one. What the Mac app runs counts as the user asking, so
+  // it makes every start: it answers with play().
   play: () => send({ play: 'now' }),
   // A player has these only once it has loaded.
   pause: () => yt?.pauseVideo?.(),
