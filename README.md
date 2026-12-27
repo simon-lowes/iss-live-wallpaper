@@ -36,6 +36,13 @@ webcam-wallpaper hide    # never show the current one again
 The command is installed in `~/.local/bin`. The log is
 `~/.local/share/iss-wallpaper/webcam.log`.
 
+Merging a change on GitHub does not update your Mac. To update, run this in the
+same folder:
+
+```bash
+git checkout main && git pull && ./install.sh
+```
+
 ## How it chooses
 
 1. **Light.** The sun's position is calculated at every camera. Sunrise and
@@ -44,10 +51,12 @@ The command is installed in `~/.local/bin`. The log is
 2. **Beauty and variety.** Each camera has a beauty rating and best months. A
    place that has just been shown steps back for six hours, and two similar
    scenes rarely follow each other.
-3. **Staying alive.** A stream that is blocked, ended or stuck is rested, for
-   longer each time, and the next one takes over at once. After several failures it
-   returns to a camera that worked recently. If that fails too, the screen goes
-   black, not to an error, and it tries again after a minute.
+3. **Staying alive.** Every camera gets a new YouTube player, because one left open
+   for days ends up refusing them all ("Error code: 152 - 18"). A stream that is
+   blocked, ended or stuck is rested, for longer each time, and the next one takes
+   over at once. After several failures it returns to a camera that worked recently.
+   If that fails too, the screen goes black, not to an error, and it tries again
+   after a minute, then after longer waits of up to ten minutes.
 
 Cameras live in `webcams.json`, one per line, with every field explained at the
 top. Re-run `install.sh` after editing it. How they were chosen:

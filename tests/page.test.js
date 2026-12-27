@@ -6,8 +6,8 @@ const vm = require('node:vm')
 const { readFileSync } = require('node:fs')
 const file = name => readFileSync(`${__dirname}/../${name}`, 'utf8')
 
-function setup () {
-  const t = { players: [], logs: [], on: {} }
+function setup ({ ready = true } = {}) {
+  const t = { players: [], logs: [], on: {}, scripts: 0, timers: [] }
   class Player {
     constructor (el, options) {
       Object.assign(this, { options, asked: [options.videoId], gone: false })
@@ -25,8 +25,8 @@ function setup () {
         getVideoData: () => ({ video_id: this.asked.at(-1), author: 'x', isLive: true }),
         getIframe: () => ({ style: {} }),
         mute () {},
-        playVideo () {},
-        pauseVideo () {}
+        playVideo: () => { this.told = 'play' },
+        pauseVideo: () => { this.told = 'pause' }
       })
       this.fire('onReady')
       return this
@@ -38,14 +38,13 @@ function setup () {
   const view = element()
   const cam = n => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty: 10 - n, light: { day: 1, golden: 1, dusk: 1, night: 1 } })
   const page = {
-    YT: { Player },
-    document: { createElement: element, getElementById: () => view, head: element() },
+    document: { createElement: element, getElementById: () => view, head: { append: () => t.scripts++ } },
     location: { origin: 'https://example.app' },
     webkit: { messageHandlers: { app: { postMessage: m => m.log && t.logs.push(m.log) } } },
     fetch: () => Promise.reject(new Error('offline')),
     addEventListener: (name, f) => { t.on[name] = f },
     setInterval () {},
-    setTimeout () {}
+    setTimeout: f => t.timers.push(f)
   }
   page.window = page
   vm.createContext(page)
@@ -53,7 +52,8 @@ function setup () {
     .replace('/*WALLPAPER_JS*/', () => file('wallpaper.js'))
     .replace('/*DATA*/null', () => JSON.stringify({ cams: [0, 1, 2, 3].map(cam), state: {}, hidden: [] }))
   for (const [, script] of html.matchAll(/<script>([\s\S]*?)<\/script>/g)) vm.runInContext(script, page)
-  page.onYouTubeIframeAPIReady()
+  t.arrive = () => { page.YT = { Player }; page.onYouTubeIframeAPIReady() }
+  if (ready) t.arrive()
   t.page = page
   t.open = () => t.players.filter(p => !p.gone)
   return t
@@ -88,6 +88,27 @@ test('covering the desktop before the player has loaded is safe', () => {
   const t = setup()
   t.page.setVisible(false)
   t.page.setVisible(true)
+  assert.equal(t.players.length, 1)
+})
+
+test('a loaded player is told to play, unless the desktop is covered', () => {
+  const t = setup()
+  assert.equal(t.players[0].ready().told, 'play')
+  t.page.next()
+  t.page.setVisible(false)
+  assert.equal(t.players[1].ready().told, undefined)
+})
+
+test('YouTube’s script is fetched until all of it has arrived', () => {
+  const t = setup({ ready: false })
+  t.page.YT = { loading: 1, loaded: 0 }            // it loads a second script, and that failed
+  t.timers.shift()()
+  assert.equal(t.scripts, 2)
+  assert.equal(t.page.YT, undefined)               // or it would not try again
+  t.arrive()
+  t.arrive()                                       // the first try was only slow
+  t.timers.shift()()
+  assert.equal(t.scripts, 2)
   assert.equal(t.players.length, 1)
 })
 

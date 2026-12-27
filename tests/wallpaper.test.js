@@ -135,12 +135,22 @@ test('when everything fails, it backs off instead of trying every camera', () =>
   assert.equal(t.calls.length, 11)
 })
 
-test('silent cameras count as failures too', () => {
+test('an advert is not mistaken for a broken camera', () => {
   const t = setup()
-  t.code = -1
+  t.code = -1                                      // what YouTube reports while one plays
   t.w.tick()
-  t.wait(MIN / 2)
+  t.wait(80e3)
+  assert.equal(t.calls.length, 1)
+  t.wait(20e3)                                     // too long for an advert
   assert.equal(t.last(), 'open vid2')
+})
+
+test('a camera that never loads is given up, also when it is the only one', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.code = undefined
+  t.w.tick(); t.w.next()
+  t.wait(25e3)
+  assert.equal(t.onScreen, null)
 })
 
 test('a stream that stalls while playing is replaced', () => {
@@ -215,6 +225,37 @@ test('after four bad cameras it returns to one that worked', () => {
   assert.equal(t.saved.state.fails.c1, 1) // the bad ones stay marked
 })
 
+test('back at the camera that works, it stays for a full turn', () => {
+  const t = setup({ cams: Array.from({ length: 12 }, (_, i) => cam(i, 10 - i / 2)) })
+  t.w.tick(); t.play(0)
+  t.wait(21 * MIN)
+  for (let i = 0; i < 4; i++) t.w.onError(150)
+  assert.equal(t.last(), 'open vid0')
+  t.play(0)
+  const n = t.calls.length
+  t.wait(5e3); t.wait(10 * MIN)
+  assert.equal(t.calls.length, n)
+})
+
+test('a camera that failed often still gets another chance', () => {
+  const t = setup({ cams: [cam(1, 8)], state: { fails: { c1: 9 } } })
+  t.w.tick()
+  assert.equal(t.last(), 'open vid1')
+})
+
+test('a restart does not return to a camera that is being rested', () => {
+  const t = setup({ state: { current: 'c1', since: NOON - MIN, cooldown: { c1: NOON + 10 * MIN } } })
+  t.w.tick()
+  assert.equal(t.last(), 'open vid2')
+})
+
+test('the only camera left starts again after the desktop was covered for long', () => {
+  const t = setup({ cams: [cam(1)] })
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'open vid1')
+})
+
 test('when the connection returns, a rest ends early', () => {
   const t = setup({ cams: Array.from({ length: 9 }, (_, i) => cam(i)) })
   t.w.tick()
@@ -222,7 +263,8 @@ test('when the connection returns, a rest ends early', () => {
   assert.equal(t.onScreen, null)
   t.w.setVisible(false); t.w.online()
   assert.equal(t.onScreen, null)                   // nobody can see it
-  t.w.setVisible(true); t.onScreen = null
+  t.w.setVisible(true)
+  assert.equal(t.onScreen, null)                   // being uncovered does not end it
   t.w.online()
   assert.ok(t.onScreen)
 })
@@ -230,7 +272,7 @@ test('when the connection returns, a rest ends early', () => {
 test('a player that stops without an error is replaced', () => {
   const t = setup()
   t.w.tick(); t.play(1); t.wait(MIN)
-  t.code = -1
+  t.code = 2
   t.wait(5e3)
   assert.equal(t.calls.length, 1)
   t.wait(20e3)

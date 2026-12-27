@@ -41,7 +41,7 @@ cat > "$APP/Contents/Info.plist" << EOF
     <string>WebcamWallpaper</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
-    <key>CFBundleVersion</key>
+    <key>WallpaperVersion</key>
     <string>${VERSION}</string>
     <key>LSUIElement</key>
     <true/>
@@ -51,6 +51,7 @@ EOF
 codesign --force --sign - "$APP"
 install -m 755 "$SCRIPT_DIR/webcam-wallpaper" "$BIN_DIR/webcam-wallpaper"
 echo "  Installed: $APP"
+echo "  Version: $VERSION"
 
 cat > "$AGENT_DIR/$LABEL.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -129,3 +130,9 @@ echo "  ~/.local/bin/webcam-wallpaper hide   # never show this one again"
 echo "  ~/.local/bin/webcam-wallpaper open   # watch it on YouTube"
 echo "  tail -20 ~/.local/share/iss-wallpaper/webcam.log"
 echo ""
+# An outdated copy installs without complaint, and brings back what was fixed since.
+if [ -n "$(git -C "$SCRIPT_DIR" log -1 --format=%h HEAD..origin/main 2>/dev/null || true)" ]; then
+    echo "NOTE: this is not the newest version. To get it:"
+    echo "  git checkout main && git pull && ./install.sh"
+    echo ""
+fi
