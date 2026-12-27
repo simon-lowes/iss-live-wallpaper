@@ -11,24 +11,12 @@ jobs:
       matrix:
         os: [macos-15, macos-latest]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 14
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
-      - name: Which published state does macOS read?
-        run: |
-          sw_vers -productVersion; swiftc -o /tmp/state tmp-mac/state.swift && /tmp/state
-          printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift
-      - name: Does it stop videos in a web view like the wallpaper's?
-        run: |
-          swiftc -O -o /tmp/lp tmp-mac/lowpower.swift
-          /tmp/lp tmp-mac/clip.mp4 & p=$!; (sleep 100; kill $p 2>/dev/null) & wait $p
-      - name: The app as installed on 27 Dec, normal and in Low Power Mode
-        if: always()
-        run: tmp-mac/app.sh cfe5751 old-normal off; tmp-mac/app.sh cfe5751 old-lowpower on
-      - name: The app with the fix, in Low Power Mode and normal
-        if: always()
-        run: tmp-mac/app.sh $(git rev-parse HEAD) fix-lowpower on; tmp-mac/app.sh $(git rev-parse HEAD) fix-normal off
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: "screens-${{ matrix.os }}", path: "/tmp/*.png", if-no-files-found: ignore }
+      - run: |
+          sw_vers -productVersion
+          printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/cover tmp-mac/cover.swift
+      - name: Many cameras, covered and uncovered, in Low Power Mode
+        run: tmp-mac/long.sh
