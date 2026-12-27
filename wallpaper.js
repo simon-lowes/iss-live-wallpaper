@@ -168,6 +168,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
       if (now() - asked > patience) return fail('no picture')
+      // Standing still. Not while it buffers: a live stream would start over.
+      if (code !== 1 && code !== 3) player.play()
       if (!playing) return
       const age = now() - state.since
       const phase = phaseAt(current, now())

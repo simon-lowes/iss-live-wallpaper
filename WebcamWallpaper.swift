@@ -43,7 +43,8 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
         web.navigationDelegate = self
         window.contentView!.addSubview(web)
         window.orderBack(nil)
-        log("started, version \(Bundle.main.object(forInfoDictionaryKey: "WallpaperVersion") ?? "unknown")")
+        log("started, version \(Bundle.main.object(forInfoDictionaryKey: "WallpaperVersion") ?? "unknown")"
+            + (ProcessInfo.processInfo.isLowPowerModeEnabled ? ", Low Power Mode is on" : ""))
         loadPage()
 
         let center = NotificationCenter.default
@@ -103,6 +104,8 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
         // YouTube's frame shares this page; only listen to our own.
         guard message.frameInfo.isMainFrame, let body = message.body as? [String: String] else { return }
         if let text = body["log"] { log(text) }
+        // The page cannot do this itself: see player.play in wallpaper.html.
+        if body["play"] != nil { run("play()") }
         for (key, name) in ["state": "webcam_state.json", "now": "now.txt", "list": "list.txt"] {
             if let text = body[key] {
                 try? text.write(to: dataDir.appendingPathComponent(name), atomically: true, encoding: .utf8)

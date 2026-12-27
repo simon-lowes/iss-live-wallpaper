@@ -141,7 +141,7 @@ test('an advert is not mistaken for a broken camera', () => {
   t.w.tick()
   t.code = -1                                      // what YouTube reports while one plays
   t.wait(80e3)
-  assert.equal(t.calls.length, 1)
+  assert.equal(t.onScreen, 'vid1')
   t.wait(20e3)                                     // too long for an advert
   assert.equal(t.last(), 'open vid2')
 })
@@ -306,7 +306,7 @@ test('a player that stops without an error is replaced', () => {
   t.w.tick(); t.play(1); t.wait(MIN)
   t.code = 2
   t.wait(5e3)
-  assert.equal(t.calls.length, 1)
+  assert.deepEqual([t.onScreen, t.last()], ['vid1', 'play'])   // first told to go on
   t.wait(20e3)
   assert.equal(t.last(), 'open vid2')
 })

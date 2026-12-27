@@ -71,7 +71,8 @@ top. Re-run `install.sh` after editing it. How they were chosen:
   screen sleeps.
 - YouTube may ask some connections, such as VPNs, to "confirm you're not a bot". The
   wallpaper cannot answer that; it waits and tries again.
-- It streams video whenever the desktop is visible, which uses data and battery.
+- It streams video whenever the desktop is visible, also in Low Power Mode. That
+  uses data and battery.
 - The app cannot see the picture, so fog or an ugly caption is possible. Use
   `hide`.
 - If a stream's owner restarts it, YouTube gives it a new id and that camera is
