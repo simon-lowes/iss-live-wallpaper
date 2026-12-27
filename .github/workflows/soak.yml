@@ -1,0 +1,29 @@
+# Temporary: leaves the app running on a real Mac to see how YouTube's answers change with time.
+name: Soak
+on:
+  push:
+    branches: [claude/sleepy-bardeen-xdu844]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 200
+    strategy:
+      fail-fast: false
+      matrix:
+        minutes: [20, 60, 150]
+    steps:
+      - uses: actions/checkout@v4
+      # One question every two minutes, whatever the answer was.
+      - run: |
+          sed -i '' -e 's/^const STREAK = 5 /const STREAK = 1 /' -e 's/^const RETRY_WAIT = 60e3 /const RETRY_WAIT = 120e3 /' -e 's/^const RETRY_WAIT_MAX = 30 \* 60e3/const RETRY_WAIT_MAX = 120e3/' wallpaper.js
+          grep -nE '^const (STREAK|RETRY)' wallpaper.js
+          sw_vers
+          ./install.sh > /dev/null
+      - run: sleep $((60 * ${{ matrix.minutes }}))
+      - if: always()
+        run: |
+          log=~/.local/share/iss-wallpaper/webcam.log
+          grep -vE '^\S+ \S+ WARN' "$log" || true
+          echo "answers:"; grep -oE 'YouTube error [0-9]+|no picture|NOW' "$log" | sort | uniq -c
