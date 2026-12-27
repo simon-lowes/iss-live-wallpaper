@@ -12,10 +12,11 @@ const NOON = Date.UTC(2026, 5, 21, 12)
 const cam = (n, beauty = 9) => ({ id: `c${n}`, name: `Cam ${n}`, credit: '', youtube: `vid${n}`, lat: 0, lon: 0, kind: `k${n}`, beauty })
 
 function setup (opts = {}) {
-  const t = { now: NOON, calls: [], logs: [], saved: null }
+  const t = { now: NOON, calls: [], logs: [], saved: null, code: 1, shown: false }
   t.w = createWallpaper({
     cams: [cam(1, 10), cam(2, 8), cam(3, 6), cam(4, 5)],
-    player: Object.fromEntries(['loadVideoById', 'playVideo', 'pauseVideo'].map(f => [f, (...a) => t.calls.push([f, ...a].join(' '))])),
+    show: v => { t.shown = v },
+    player: Object.fromEntries(['loadVideoById', 'playVideo', 'pauseVideo'].map(f => [f, (...a) => t.calls.push([f, ...a].join(' '))]).concat([['getPlayerState', () => t.code]])),
     now: () => t.now,
     random: () => 0.5,
     log: m => t.logs.push(m),
@@ -117,12 +118,13 @@ test('when everything fails, it backs off instead of trying every camera', () =>
   for (let i = 0; i < 20; i++) t.w.onError(150)
   assert.equal(t.calls.length, 5)
   assert.ok(Object.values(t.saved.state.fails).every(n => n === 0))
-  t.wait(4 * MIN)
+  assert.equal(t.shown, false) // no error left on the desktop
+  t.wait(MIN / 2)
   assert.equal(t.calls.length, 5)
   t.wait(MIN)
   assert.equal(t.calls.length, 6)
   for (let i = 0; i < 5; i++) t.w.onError(150)
-  t.wait(9 * MIN) // the wait doubles
+  t.wait(1.5 * MIN) // the wait doubles
   assert.equal(t.calls.length, 10)
   t.wait(MIN)
   assert.equal(t.calls.length, 11)
@@ -130,14 +132,16 @@ test('when everything fails, it backs off instead of trying every camera', () =>
 
 test('silent cameras count as failures too', () => {
   const t = setup()
+  t.code = -1
   t.w.tick()
-  t.wait(2 * MIN)
+  t.wait(MIN / 2)
   assert.equal(t.last(), 'loadVideoById vid2')
 })
 
 test('a stream that stalls while playing is replaced', () => {
   const t = setup()
   t.w.tick(); t.play(1)
+  t.code = 3
   t.w.onState(3, { video_id: 'vid1' })
   t.wait(MIN)
   assert.equal(t.calls.length, 1)
@@ -184,4 +188,35 @@ test('nothing worth showing: waits instead of looping', () => {
   const t = setup({ cams: [dark] })
   t.w.tick(); t.w.tick()
   assert.equal(t.calls.length, 0)
+})
+
+test('an error is hidden and replaced at once, whatever its code', () => {
+  for (const code of [2, 5, 100, 101, 150, 152, 153]) {
+    const t = setup()
+    t.w.tick(); t.play(1); t.wait(MIN)
+    t.w.onError(code)
+    assert.equal(t.last(), 'loadVideoById vid2')
+    assert.equal(t.shown, true)
+  }
+})
+
+test('after four bad cameras it returns to one that worked', () => {
+  const t = setup({ cams: Array.from({ length: 9 }, (_, i) => cam(i, 10 - i)) })
+  t.w.tick(); t.play(0)
+  t.w.next()
+  for (let i = 1; i <= 4; i++) { assert.equal(t.last(), `loadVideoById vid${i}`); t.w.onError(152) }
+  assert.equal(t.last(), 'loadVideoById vid0')
+  t.play(0)
+  assert.equal(t.shown, true)
+  assert.equal(t.saved.state.fails.c1, 1) // the bad ones stay marked
+})
+
+test('a player that stops without an error is replaced', () => {
+  const t = setup()
+  t.w.tick(); t.play(1); t.wait(MIN)
+  t.code = -1
+  t.wait(5e3)
+  assert.equal(t.calls.length, 1)
+  t.wait(20e3)
+  assert.equal(t.last(), 'loadVideoById vid2')
 })
