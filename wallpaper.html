@@ -42,6 +42,7 @@ const player = {
         onError: e => mine === yt && wallpaper.onError(e.data)
       }
     })
+    soon()
   },
   close () {
     yt?.destroy()
@@ -92,7 +93,8 @@ function play () { if (pendingVisible) yt?.playVideo?.() }
 function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v); if (v) soon() }
 function setOnline (v) { pendingOnline = v; wallpaper?.setOnline(v); if (v) soon() }
 function next (hidden) { wallpaper?.next(hidden) }
-// Whether a picture has begun to move should not have to wait for the next regular check.
+// Whether a picture has begun to move, or a new player has loaded, should not have to wait for
+// the next regular check.
 function soon () { for (const ms of [1600, 3100, 5100]) setTimeout(() => wallpaper?.tick(true), ms) }
 
 // Offline at login: keep trying to fetch YouTube's player. This script loads a second

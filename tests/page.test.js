@@ -264,6 +264,10 @@ test('a picture that does not move again is noticed after three seconds, not at 
   assert.equal(t.players.length, 1)
   t.wait(200)
   assert.equal(t.players.length, 2)
+  t.wait(4800)                                     // and that the new one does not load, after five
+  assert.equal(t.players.length, 2)
+  t.wait(300)
+  assert.equal(t.players.length, 3)
 })
 
 test('after a lost connection it is noticed after a second and a half', () => {
@@ -303,6 +307,18 @@ test('a player opened too early, before the connection works, is opened once mor
   assert.equal(t.players.length, 2)
   t.wait(200)
   assert.equal(t.players.length, 3)
+})
+
+test('a picture that stands still gets a new player soon after a change of connection', () => {
+  const t = setup()
+  t.players[0].play()
+  t.state = 3
+  t.players[0].fire('onStateChange', 3)
+  t.wait(8000)                                     // slow, as far as anyone knows
+  assert.equal(t.players.length, 1)
+  t.page.setOnline(true)                           // from one network to another, never offline
+  t.wait(1700)
+  assert.equal(t.players.length, 2)
 })
 
 test('the next camera comes after 20 minutes', () => {
