@@ -70,7 +70,8 @@ top. Re-run `install.sh` after editing it. How they were chosen:
 - It is silent, and pauses when windows completely cover the desktop or the
   screen sleeps. When you return, the same view goes on at once from where it
   stopped, so it can be up to three hours behind. The next one comes, live, when
-  you have looked for about 20 seconds.
+  you have looked for about 20 seconds. If the connection was gone meanwhile, as
+  when your Mac slept, it may have to load first, which takes a few seconds.
 - YouTube may ask some connections, such as VPNs, to "confirm you're not a bot". The
   wallpaper cannot answer that; it waits and tries again.
 - It streams video whenever the desktop is visible, also in Low Power Mode. That

@@ -16,7 +16,8 @@ const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const LAG_LIMIT = 3 * 3600e3       // this far behind the live moment: go to it
 const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
-const RESUME_LIMIT = 10e3          // if it stands still this long in all, open it again
+const RESUME_LIMIT = 5e3           // if it stands still this long in all, open it again,
+const LOST_LIMIT = 1.5e3           // or sooner, if the connection was gone meanwhile
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
 const DARK_CHECKS = 3              // or, if this one's light has gone, for so many checks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -91,6 +92,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let asked = 0                                    // when we last saw it play, or loaded it
   let playing = false
   let visible = true
+  let online = true
+  let lost = false                                 // the connection was gone since the player was opened
   let hiddenAt = 0
   let back = 0                                     // when the desktop last came into view
   let returning = false                            // in view again, but not moving yet
@@ -125,11 +128,16 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     playing = false
     fresh = true
     doubt = waited = behind = 0
+    lost = false
     asked = now()
     player.open(cam.youtube)
   }
 
   const dark = () => score(current, now(), cells) < MIN_SCORE
+
+  // It will probably not go on by itself. A new player gets more time, once it
+  // has loaded: it may be showing an advert.
+  const stuck = still => doubt && still > (lost ? LOST_LIMIT : RESUME_LIMIT) && !(fresh && player.state() !== undefined)
 
   // Is it time for another view? A sunset stays for all of it.
   function due () {
@@ -138,7 +146,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   }
 
   function choose () {
-    if (!visible) return
+    if (!visible || !online) return
     const options = ranked().filter(([s, c]) => s >= MIN_SCORE && c !== current)
     // A little chance keeps the days from repeating.
     let [best] = options
@@ -174,6 +182,12 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   function fail (why) {
     if (!current) return
     player.close()                                 // never leave YouTube's error on the desktop
+    playing = false
+    if (lost) {                                    // maybe only for lack of a connection: once more
+      fresh = true
+      if (online && visible) load(current)
+      return report()
+    }
     const id = current.id
     const n = state.fails[id] = (state.fails[id] || 0) + 1
     const wait = Math.min(COOLDOWN_MAX, COOLDOWN * 2 ** (n - 1))
@@ -181,7 +195,6 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     log(`SKIP: ${id}: ${why}; resting it for ${wait / 60e3} min`)
     failed.push(id)
     current = null
-    playing = false
     if (failed.length >= STREAK) {
       // Our connection is down, or YouTube is refusing this address ("confirm
       // you're not a bot"). Trying every camera would not help either.
@@ -195,9 +208,9 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   }
 
   return {
-    // Call this every few seconds.
-    tick () {
-      if (!visible || now() < resting) return
+    // Call this every few seconds, and also `soon` after a picture may have stopped.
+    tick (soon = false) {
+      if (!visible || !online || now() < resting) return
       if (!current) {
         const last = ranked().map(o => o[1]).find(c => c.id === state.current)
         const carryOn = starting && last && now() - state.since < DWELL   // after a restart
@@ -212,16 +225,16 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         asked = now()
         waited = 0
         returning = false
-        if (doubt) doubt--
+        if (doubt && !--doubt) lost = false
       } else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code !== -1 && code !== 3 ? SILENT_LIMIT : waited ? LOOKS_LIMIT : START_LIMIT
       const still = waited + now() - asked
       if (still > patience) return fail('no picture')
-      if (doubt && still > RESUME_LIMIT) return reopen()
+      if (stuck(still)) return reopen()
       // Standing still. Not while it buffers: a live stream would start over.
       if (code !== 1 && code !== 3) player.play()
-      if (code === 1) turn()
+      if (code === 1 && !soon) turn()
     },
 
     // YouTube's onStateChange. `video` is its getVideoData().
@@ -258,17 +271,21 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       fail(`YouTube error ${code}`)
     },
 
-    // The connection is back, for example after sleep.
-    online () {
-      if (playing) return
-      resting = 0
-      retryWait = RETRY_WAIT
-      if (!visible) return
-      if (!current) return choose()
-      if (!returning || fresh) return load(current)
-      doubt = 12                                   // just back: it may go on by itself,
-      asked = now()                                // or else tick() opens it again
-      player.play()
+    // Is there a connection? Also call this when it has changed, and on waking up.
+    // Measured on real Macs: without one, a player shows what it has in store. If
+    // it has to stop, it does not go on when the connection is back.
+    setOnline (v) {
+      const was = online
+      online = v
+      if (v !== was) log(v ? 'ONLINE' : 'OFFLINE')
+      if (!v) { lost = true; return }
+      if (!was) {
+        resting = 0
+        retryWait = RETRY_WAIT
+        if (!current) this.tick()
+        else if (visible && !playing) reopen()
+      }
+      doubt = 12                                   // also for a new player: it may have come too early
     },
 
     // YouTube does not allow playing out of sight, and it would waste power.
@@ -289,8 +306,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // would stand still for seconds.
       returning = true
       behind += back - hiddenAt
-      if (!fresh && back - hiddenAt >= LONG_AWAY) doubt = 12
-      if (doubt && waited > RESUME_LIMIT) reopen()   // it had its chance in earlier looks
+      if (back - hiddenAt >= LONG_AWAY) doubt = 12
+      if (online && ((lost && fresh) || stuck(waited))) reopen()   // it had its chance
       else if (behind < LAG_LIMIT) player.play()
       else { behind = 0; player.live() }
     },

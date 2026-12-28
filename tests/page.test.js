@@ -189,10 +189,39 @@ test('it plays silently, only in sight, and is watched all the time', () => {
 
 test('when the connection returns, it tries again at once', () => {
   const t = setup()                                // e.g. just woken, no Wi-Fi yet
-  t.on.online()
+  t.page.setOnline(false)
+  t.page.setOnline(true)
   assert.equal(t.players.length, 2)
   assert.equal(t.open().length, 1)
   t.open()[0].play()
-  t.on.online()                                    // already playing: leave it alone
+  t.page.setOnline(true)                           // already playing: leave it alone
   assert.equal(t.players.length, 2)
+
+  const late = setup({ ready: false })             // gone before YouTube's script has arrived
+  late.page.setOnline(false)
+  late.arrive()
+  assert.equal(late.players.length, 0)
+  late.page.setOnline(true)
+  assert.equal(late.players.length, 1)
+})
+
+test('a picture that does not move again is noticed after five seconds, not at the next check', () => {
+  const t = setup()
+  t.players[0].play()
+  t.page.setVisible(false)
+  t.now += 10 * 60e3
+  t.page.setVisible(true)
+  t.state = 3
+  t.now += 5100
+  t.timers.pop()()
+  assert.equal(t.players.length, 2)
+
+  t.players[1].play()
+  t.page.setOnline(true)                           // another connection, and it breaks off
+  t.now += 60e3
+  t.repeat()
+  t.players[1].fire('onStateChange', 3)
+  t.now += 5100
+  t.timers.pop()()
+  assert.equal(t.players.length, 3)
 })

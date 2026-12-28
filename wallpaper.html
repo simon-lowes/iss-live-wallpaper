@@ -8,7 +8,7 @@
 // Filled in by the Mac app: {cams, state, hidden}
 const DATA = /*DATA*/null
 const send = m => window.webkit?.messageHandlers.app.postMessage(m)
-let wallpaper, pendingVisible = true
+let wallpaper, pendingVisible = true, pendingOnline = true
 
 // Every camera gets a new YouTube player. A player collects its proof of which app it
 // is in only once, when it opens. In other projects, one that stayed open for weeks
@@ -31,7 +31,11 @@ const player = {
           if (pendingVisible) player.play()
           else mine.pauseVideo()                   // it would start by itself
         },
-        onStateChange: e => mine === yt && wallpaper.onState(e.data, mine.getVideoData?.()),
+        onStateChange (e) {
+          if (mine !== yt) return
+          wallpaper.onState(e.data, mine.getVideoData?.())
+          if (e.data === 3) soon()
+        },
         // A start was refused, such as that of the new video with which YouTube repairs a broken
         // stream. It then says "buffering" for good. Not at once: it makes attempts of its own.
         onAutoplayBlocked: () => setTimeout(() => mine === yt && player.state() !== 1 && player.play(), 3000),
@@ -71,6 +75,7 @@ function onYouTubeIframeAPIReady () {
     }
   })
   send({ log: 'YouTube loaded' })
+  wallpaper.setOnline(pendingOnline)
   wallpaper.setVisible(pendingVisible)
   const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
     .catch(() => send({ log: 'WARN: no aurora forecast' }))
@@ -80,9 +85,11 @@ function onYouTubeIframeAPIReady () {
   setInterval(() => wallpaper.tick(), 5000)
 }
 function play () { if (pendingVisible) yt?.playVideo?.() }
-function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v) }
+function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v); if (v) soon() }
+function setOnline (v) { pendingOnline = v; wallpaper?.setOnline(v); if (v) soon() }
 function next (hidden) { wallpaper?.next(hidden) }
-addEventListener('online', () => wallpaper?.online())
+// Whether a picture has begun to move should not have to wait for the next regular check.
+function soon () { for (const ms of [1600, 5100]) setTimeout(() => wallpaper?.tick(true), ms) }
 
 // Offline at login: keep trying to fetch YouTube's player. This script loads a second
 // one, and tries that only once, so start afresh each time.
