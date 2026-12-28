@@ -15,7 +15,8 @@ const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const LAG_LIMIT = 3 * 3600e3       // this far behind the live moment: go to it
-const RESUME_LIMIT = 3e3           // still this long in all after a return: open it again,
+const RESUME_LIMIT = 3e3           // still this long in all after a return: open it again
+const RESUME_LIMIT_MAX = 12e3      // (later on a slow connection, at the latest after this),
 const LOST_LIMIT = 1.5e3           // or sooner, if the connection was gone meanwhile,
 const LOAD_LIMIT = 5e3             // or if a new player has not loaded by then
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
@@ -102,6 +103,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let doubt = 0                                    // checks left in which it may not go on
   let fresh = false                                // a new player, which has not played yet
   let again = false                                // and the one before it had not either
+  let opened = 0                                   // when it was opened
+  let loading = 0                                  // how long the last new one took to show its picture
   let unlit = 0                                    // checks in view since its light has gone
   let resting = 0                                  // no attempts until this time
   let retryWait = RETRY_WAIT
@@ -131,17 +134,21 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     fresh = true
     doubt = waited = behind = 0
     lost = false
-    asked = now()
+    asked = opened = now()
     player.open(cam.youtube)
   }
 
   const dark = () => score(current, now(), cells) < MIN_SCORE
 
-  // It will probably not go on by itself. A new player that does not load gets one
-  // more try. Once it has loaded it has time: it may be showing an advert.
+  // It will probably not go on by itself. Waiting longer than a new player takes
+  // is no use, and giving up sooner would only do harm on a slow connection.
+  const limit = () => lost ? LOST_LIMIT : Math.min(RESUME_LIMIT_MAX, Math.max(RESUME_LIMIT, loading))
+
+  // A new player that does not load gets one more try. Once it has loaded it has
+  // time: it may be showing an advert.
   const stuck = still => fresh
     ? !again && still > LOAD_LIMIT && player.state() === undefined
-    : doubt && still > (lost ? LOST_LIMIT : RESUME_LIMIT)
+    : doubt && still > limit()
 
   // Is it time for another view? A sunset stays for all of it.
   function due () {
@@ -229,7 +236,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         asked = now()
         waited = 0
         returning = false
-        if (doubt && !--doubt) lost = false
+        if (doubt && !soon && !--doubt) lost = false
       } else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code !== -1 && code !== 3 ? SILENT_LIMIT : waited ? LOOKS_LIMIT : START_LIMIT
@@ -255,6 +262,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (video.isLive === false && video.author) return fail('no longer live')
       const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
       note('')
+      if (fresh && opened >= back) loading = now() - opened   // it was in view all the time
       returning = fresh = false
       playing = true
       failed = []

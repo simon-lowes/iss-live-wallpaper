@@ -421,6 +421,30 @@ test('a stream that cannot go on after a return is opened again soon, but only o
   assert.equal(dark.last(), 'open vid2')
 })
 
+test('on a slow connection the old player gets as long as the last new one took', () => {
+  const moves = (t, seconds) => { t.now += seconds * 1e3; t.play(+t.onScreen.at(-1)) }
+  const start = seconds => { const t = setup(); t.w.tick(); moves(t, seconds); return t }
+  const replaced = (t, seconds) => {               // it goes on after so many seconds: too late?
+    const n = t.calls.length
+    t.w.setVisible(false); t.now += MIN; t.w.setVisible(true)
+    t.code = 3; t.w.onState(3, { video_id: t.onScreen })
+    for (let i = 0; i < seconds; i++) { t.now += 1e3; t.w.tick(true) }
+    moves(t, 0); t.look(MIN)
+    return t.calls.slice(n).some(c => c.startsWith('open'))
+  }
+  const slow = start(7)
+  assert.deepEqual([replaced(slow, 7), replaced(slow, 8)], [false, true])
+  slow.look(MIN); slow.code = 3; slow.w.onState(3, { video_id: slow.onScreen }); moves(slow, 2)
+  assert.deepEqual([replaced(slow, 3), replaced(slow, 4)], [false, true])       // that new one was fast
+  slow.w.next(); moves(slow, 7)                    // and this one slow again
+  slow.w.next(); slow.now += 1e3                   // the next one is no measure: it loads out of sight
+  slow.w.setVisible(false); slow.now += MIN; slow.w.setVisible(true); moves(slow, 1)
+  assert.equal(slow.onScreen, 'vid3')
+  assert.deepEqual([replaced(slow, 7), replaced(slow, 8)], [false, true])
+  const advert = start(40)
+  assert.deepEqual([replaced(advert, 12), replaced(advert, 13)], [false, true])
+})
+
 test('short looks are enough for all this, even if the regular check never falls into one', () => {
   const look = (t, moves) => {
     t.w.setVisible(false); t.now += 10 * MIN
@@ -458,6 +482,11 @@ test('short looks are enough for all this, even if the regular check never falls
 test('once the picture has moved for a minute after a return, an advert may take its time', () => {
   const t = setup()
   t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true); t.play(1)
+  for (let i = 0; i < 20; i++) { t.now += 1e3; t.w.tick(true) }                  // not even half a minute yet
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.wait(5e3)
+  assert.equal(t.last(), 'open vid1')
+  t.play(1)
   t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true); t.play(1); t.look(MIN)
   const n = t.calls.length
   t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.look(MIN)

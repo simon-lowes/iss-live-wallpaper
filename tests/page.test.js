@@ -253,21 +253,28 @@ test('if macOS misses that the connection is back, the page finds out by itself'
   assert.equal(asked.length, 2)
 })
 
-test('a picture that does not move again is noticed after three seconds, not at the next check', () => {
-  const t = setup()
-  t.players[0].play()
-  t.page.setVisible(false)
-  t.wait(60e3)
-  t.page.setVisible(true)
-  t.state = 3
-  t.wait(3000)
-  assert.equal(t.players.length, 1)
-  t.wait(200)
-  assert.equal(t.players.length, 2)
-  t.wait(4800)                                     // and that the new one does not load, after five
-  assert.equal(t.players.length, 2)
-  t.wait(300)
-  assert.equal(t.players.length, 3)
+test('a picture that does not move again is noticed soon, not at the next check', () => {
+  for (const loading of [1000, 3500, 5500]) {      // as long as the last new player took, but at least three seconds
+    const t = setup()
+    t.state = -1
+    t.players[0].ready()
+    t.wait(loading)
+    t.state = 1
+    t.players[0].fire('onStateChange', 1)
+    t.page.setVisible(false)
+    t.wait(60e3)
+    t.page.setVisible(true)
+    t.state = 3
+    const limit = Math.max(3000, loading)
+    t.wait(limit)
+    assert.equal(t.players.length, 1)
+    t.wait(1000)
+    assert.equal(t.players.length, 2)
+    t.wait(4000)                                   // and that the new one does not load, after five
+    assert.equal(t.players.length, 2)
+    t.wait(1200)
+    assert.equal(t.players.length, 3)
+  }
 })
 
 test('after a lost connection it is noticed after a second and a half', () => {
