@@ -213,6 +213,17 @@ test('glances add up, so that they bring other views as well, but only now and t
   assert.equal(dark.onScreen, 'vid2')
 })
 
+test('after waking up, the connection coming back does not bring a new player at once', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(2 * MIN); t.w.setVisible(true)
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' })
+  t.w.online()
+  assert.equal(t.last(), 'play')
+  t.look(15e3)
+  assert.equal(t.last(), 'open vid1')              // but soon, if it does not go on by itself
+})
+
 test('the log tells when the desktop stood still after a return', () => {
   const t = setup()
   const still = () => t.logs.filter(m => m.startsWith('STILL'))

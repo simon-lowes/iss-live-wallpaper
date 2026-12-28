@@ -244,8 +244,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       resting = 0
       retryWait = RETRY_WAIT
       if (!visible) return
-      if (current) load(current)
-      else choose()
+      if (!current) return choose()
+      if (!returning || fresh) return load(current)
+      doubt = 12                                   // just back: it may go on by itself,
+      asked = now()                                // or else tick() opens it again
+      player.play()
     },
 
     // YouTube does not allow playing out of sight, and it would waste power.
