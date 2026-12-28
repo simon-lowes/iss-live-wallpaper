@@ -27,7 +27,8 @@ function setup ({ ready = true } = {}) {
         mute () {},
         // As in Low Power Mode: macOS refuses a start that is not a user action.
         playVideo: () => { if (t.userAction) this.told = 'play' },
-        pauseVideo: () => { this.told = 'pause' }
+        pauseVideo: () => { this.told = 'pause' },
+        seekTo: (...to) => { this.jumped = to }
       })
       this.fire('onReady')
       return this
@@ -52,7 +53,7 @@ function setup ({ ready = true } = {}) {
     fetch: () => Promise.reject(new Error('offline')),
     addEventListener: (name, f) => { t.on[name] = f },
     setInterval: f => t.repeat = f,
-    setTimeout: f => t.timers.push(f)
+    setTimeout: (f, ms) => { f.at = t.now + ms; t.timers.push(f) }
   }
   page.window = page
   vm.createContext(page)
@@ -63,6 +64,15 @@ function setup ({ ready = true } = {}) {
   t.arrive = () => { page.YT = { Player }; page.onYouTubeIframeAPIReady() }
   if (ready) t.arrive()
   t.page = page
+  t.wait = ms => {                                 // only what the page has planned, not the regular check
+    const end = t.now + ms
+    for (let f; (f = t.timers.filter(f => f.at <= end).sort((a, b) => a.at - b.at)[0]);) {
+      t.timers.splice(t.timers.indexOf(f), 1)
+      t.now = Math.max(t.now, f.at)
+      f()
+    }
+    t.now = end
+  }
   t.open = () => t.players.filter(p => !p.gone)
   return t
 }
@@ -97,6 +107,13 @@ test('covering the desktop before the player has loaded is safe', () => {
   t.page.setVisible(false)
   t.page.setVisible(true)
   assert.equal(t.players.length, 1)
+
+  const late = setup({ ready: false })             // even before YouTube's script has arrived
+  late.page.setVisible(false)
+  late.arrive()
+  assert.equal(late.players.length, 0)
+  late.page.setVisible(true)
+  assert.equal(late.players.length, 1)
 })
 
 test('a loaded player is told to play, unless the desktop is covered', () => {
@@ -105,6 +122,9 @@ test('a loaded player is told to play, unless the desktop is covered', () => {
   t.page.next()
   t.page.setVisible(false)
   assert.equal(t.players[1].ready().told, 'pause')     // it would start by itself
+  t.userAction = true
+  t.page.play()                                    // the Mac app's answer comes too late
+  assert.equal(t.players[1].told, 'pause')
 })
 
 test('a player that stands still is started again, but not while it loads', () => {
@@ -144,6 +164,18 @@ test('a start that macOS refused is made again, unless the player plays by then 
   assert.equal(next.told, '')
 })
 
+test('hours later the same player goes on from the live moment', () => {
+  const t = setup()
+  const [player] = t.players
+  const back = ms => { t.page.setVisible(false); t.now += ms; t.page.setVisible(true); return player.told }
+  player.play()
+  assert.equal(back(2 * 3600e3), 'play')
+  assert.equal(player.jumped, undefined)
+  assert.equal(back(2 * 3600e3), 'play')
+  assert.ok(player.jumped[0] > 1e8 && player.jumped[1])   // further than any stream goes
+  assert.equal(t.players.length, 1)
+})
+
 test('YouTube’s script is fetched until all of it has arrived', () => {
   const t = setup({ ready: false })
   t.page.YT = { loading: 1, loaded: 0 }            // it loads a second script, and that failed
@@ -176,10 +208,133 @@ test('it plays silently, only in sight, and is watched all the time', () => {
 
 test('when the connection returns, it tries again at once', () => {
   const t = setup()                                // e.g. just woken, no Wi-Fi yet
-  t.on.online()
+  t.page.setOnline(false)
+  t.page.setOnline(true)
   assert.equal(t.players.length, 2)
   assert.equal(t.open().length, 1)
   t.open()[0].play()
-  t.on.online()                                    // already playing: leave it alone
+  t.page.setOnline(true)                           // already playing: leave it alone
   assert.equal(t.players.length, 2)
+
+  const late = setup({ ready: false })             // gone before YouTube's script has arrived
+  late.page.setOnline(false)
+  late.arrive()
+  assert.equal(late.players.length, 0)
+  late.page.setVisible(true)
+  assert.equal(late.players.length, 0)
+  late.page.setOnline(true)
+  assert.equal(late.players.length, 1)
+})
+
+test('if macOS misses that the connection is back, the page finds out by itself', async () => {
+  const t = setup()
+  const asked = []
+  let works = false
+  t.page.fetch = url => { asked.push(url); return works ? Promise.resolve() : Promise.reject(new Error('offline')) }
+  const check = async () => { t.repeat(); await new Promise(setImmediate) }
+  t.players[0].play()
+  await check()
+  assert.equal(asked.length, 0)                    // no need to ask
+  t.page.setOnline(false)
+  t.state = 3
+  t.players[0].fire('onStateChange', 3)
+  await check()
+  assert.equal(asked.length, 1)
+  assert.equal(t.players.length, 1)                // it is really gone
+  works = true
+  t.page.setVisible(false)
+  await check()
+  assert.equal(asked.length, 1)                    // nobody is looking
+  t.page.setVisible(true)
+  await check()
+  assert.equal(t.players.length, 2)
+  assert.equal(t.open().length, 1)
+  await check()
+  assert.equal(asked.length, 2)
+})
+
+test('a picture that does not move again is noticed soon, not at the next check', () => {
+  for (const loading of [1000, 3500, 5500]) {      // as long as new players take, but at least three seconds
+    const t = setup()
+    for (const first of [true, false]) {
+      if (!first) t.page.next()
+      t.state = -1
+      t.players.at(-1).ready()
+      t.wait(loading)
+      t.state = 1
+      t.players.at(-1).fire('onStateChange', 1)
+    }
+    t.page.setVisible(false)
+    t.wait(60e3)
+    t.page.setVisible(true)
+    t.state = 3
+    const limit = Math.max(3000, loading)
+    t.wait(limit)
+    assert.equal(t.players.length, 2)
+    t.wait(1000)
+    assert.equal(t.players.length, 3)
+    t.wait(Math.max(5000, loading) - 1000)         // and that the new one does not load, after five
+    assert.equal(t.players.length, 3)
+    t.wait(1200)
+    assert.equal(t.players.length, 4)
+  }
+})
+
+test('after a lost connection it is noticed after a second and a half', () => {
+  const t = setup()
+  t.players[0].play()
+  t.page.setVisible(false)
+  t.page.setOnline(false)
+  t.page.setOnline(true)
+  t.wait(60e3)
+  t.page.setVisible(true)
+  t.state = 3
+  t.wait(1500)
+  assert.equal(t.players.length, 1)
+  t.wait(200)
+  assert.equal(t.players.length, 2)
+
+  t.state = 1
+  t.players[1].play()
+  t.page.setOnline(false)                          // while it is in view, but it goes on for a while
+  t.page.setOnline(true)
+  t.wait(20e3)
+  t.repeat()
+  t.state = 3
+  t.players[1].fire('onStateChange', 3)
+  t.wait(1500)
+  assert.equal(t.players.length, 2)
+  t.wait(200)
+  assert.equal(t.players.length, 3)
+})
+
+test('a player opened too early, before the connection works, is opened once more', () => {
+  const t = setup()
+  t.page.setOnline(false)
+  t.page.setOnline(true)                           // this one never loads
+  assert.equal(t.players.length, 2)
+  t.wait(5000)
+  assert.equal(t.players.length, 2)
+  t.wait(200)
+  assert.equal(t.players.length, 3)
+})
+
+test('a picture that stands still gets a new player soon after a change of connection', () => {
+  const t = setup()
+  t.players[0].play()
+  t.state = 3
+  t.players[0].fire('onStateChange', 3)
+  t.wait(8000)                                     // slow, as far as anyone knows
+  assert.equal(t.players.length, 1)
+  t.page.setOnline(true)                           // from one network to another, never offline
+  t.wait(1700)
+  assert.equal(t.players.length, 2)
+})
+
+test('the next camera comes after 20 minutes', () => {
+  const t = setup()
+  const start = t.now
+  t.players[0].play()
+  while (t.players.length === 1 && t.now - start < 30 * 60e3) { t.wait(5000); t.repeat() }
+  assert.equal((t.now - start) / 60e3, 20)
 })

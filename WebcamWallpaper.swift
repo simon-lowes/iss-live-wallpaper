@@ -1,6 +1,7 @@
 // A window behind the desktop icons showing wallpaper.html, which picks live
 // webcams and plays them in YouTube's embedded player.
 import AppKit
+import Network
 import WebKit
 
 let dataDir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["WEBCAM_DATA_DIR"]
@@ -24,6 +25,8 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
     var web: WKWebView!
     var nextSignal: DispatchSourceSignal!
     var asleep = false
+    let network = NWPathMonitor()
+    var online = true
 
     func applicationDidFinishLaunching(_ n: Notification) {
         guard let screen = NSScreen.screens.first else { exit(1) }
@@ -57,6 +60,15 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
                               name: NSWorkspace.screensDidSleepNotification, object: nil)
         workspace.addObserver(self, selector: #selector(didWake),
                               name: NSWorkspace.screensDidWakeNotification, object: nil)
+
+        // WebKit tells a page only two seconds late that the connection is back, and on macOS 27 never.
+        network.pathUpdateHandler = { path in
+            DispatchQueue.main.async {
+                self.online = path.status != .unsatisfied
+                self.updateOnline()
+            }
+        }
+        network.start(queue: .main)
 
         // "webcam-wallpaper next" sends this signal.
         signal(SIGUSR1, SIG_IGN)
@@ -113,7 +125,7 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
         }
     }
 
-    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { updateVisible() }
+    func webView(_ w: WKWebView, didFinish n: WKNavigation!) { updateOnline(); updateVisible() }
 
     func webViewWebContentProcessDidTerminate(_ w: WKWebView) {
         log("WARN: web process stopped; reloading")
@@ -134,7 +146,9 @@ class Wallpaper: NSObject, NSApplicationDelegate, WKNavigationDelegate, WKScript
     }
 
     @objc func didSleep() { asleep = true; updateVisible() }
-    @objc func didWake() { asleep = false; updateVisible() }
+    @objc func didWake() { asleep = false; updateOnline(); updateVisible() }
+
+    func updateOnline() { run("setOnline(\(online))") }
 
     @objc func updateVisible() {
         run("setVisible(\(!asleep && window.occlusionState.contains(.visible)))")

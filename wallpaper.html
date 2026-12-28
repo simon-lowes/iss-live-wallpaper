@@ -8,7 +8,7 @@
 // Filled in by the Mac app: {cams, state, hidden}
 const DATA = /*DATA*/null
 const send = m => window.webkit?.messageHandlers.app.postMessage(m)
-let wallpaper, pendingVisible = true
+let wallpaper, pendingVisible = true, pendingOnline = true
 
 // Every camera gets a new YouTube player. A player collects its proof of which app it
 // is in only once, when it opens. In other projects, one that stayed open for weeks
@@ -31,13 +31,18 @@ const player = {
           if (pendingVisible) player.play()
           else mine.pauseVideo()                   // it would start by itself
         },
-        onStateChange: e => mine === yt && wallpaper.onState(e.data, mine.getVideoData?.()),
+        onStateChange (e) {
+          if (mine !== yt) return
+          wallpaper.onState(e.data, mine.getVideoData?.())
+          if (e.data === 3) soon()
+        },
         // A start was refused, such as that of the new video with which YouTube repairs a broken
         // stream. It then says "buffering" for good. Not at once: it makes attempts of its own.
         onAutoplayBlocked: () => setTimeout(() => mine === yt && player.state() !== 1 && player.play(), 3000),
         onError: e => mine === yt && wallpaper.onError(e.data)
       }
     })
+    soon()
   },
   close () {
     yt?.destroy()
@@ -48,6 +53,8 @@ const player = {
   // wants that again for every new one. What the Mac app runs counts as the user asking, so
   // it makes every start: it answers with play().
   play: () => send({ play: 'now' }),
+  // To the live moment. Without permission to rewind, YouTube ignores the jump: it is close to it anyway.
+  live () { yt?.seekTo?.(1e9, true); player.play() },
   // A player has these only once it has loaded.
   pause: () => yt?.pauseVideo?.(),
   state: () => yt?.getPlayerState?.(),
@@ -69,18 +76,26 @@ function onYouTubeIframeAPIReady () {
     }
   })
   send({ log: 'YouTube loaded' })
+  wallpaper.setOnline(pendingOnline)
   wallpaper.setVisible(pendingVisible)
   const aurora = () => fetch(AURORA_URL).then(r => r.json()).then(f => wallpaper.setAurora(f))
     .catch(() => send({ log: 'WARN: no aurora forecast' }))
   aurora()
   setInterval(aurora, AURORA_AGE)
   wallpaper.tick()
-  setInterval(() => wallpaper.tick(), 5000)
+  setInterval(() => {
+    wallpaper.tick()
+    // Should macOS miss that the connection is back, nothing would ever move again. So ask YouTube too.
+    if (!pendingOnline && pendingVisible) fetch('https://www.youtube.com/generate_204', { mode: 'no-cors', cache: 'no-store' }).then(() => setOnline(true), () => {})
+  }, 5000)
 }
 function play () { if (pendingVisible) yt?.playVideo?.() }
-function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v) }
+function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v); if (v) soon() }
+function setOnline (v) { pendingOnline = v; wallpaper?.setOnline(v); if (v) soon() }
 function next (hidden) { wallpaper?.next(hidden) }
-addEventListener('online', () => wallpaper?.online())
+// Whether a picture has begun to move, or a new player has loaded, should not have to wait for
+// the next regular check.
+function soon () { for (const ms of [1600, 3100, 4100, 5100, 6100]) setTimeout(() => wallpaper?.tick(true), ms) }
 
 // Offline at login: keep trying to fetch YouTube's player. This script loads a second
 // one, and tries that only once, so start afresh each time.

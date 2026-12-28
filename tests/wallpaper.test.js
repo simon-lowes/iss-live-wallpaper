@@ -19,6 +19,7 @@ function setup (opts = {}) {
       open: id => { t.calls.push(`open ${id}`); Object.assign(t, { onScreen: id, code: undefined, video: { video_id: id } }) },
       close: () => { t.onScreen = null },
       play: () => t.calls.push('play'),
+      live: () => t.calls.push('live'),
       pause: () => t.calls.push('pause'),
       state: () => t.code,
       video: () => t.video
@@ -31,6 +32,7 @@ function setup (opts = {}) {
   })
   t.play = (n, extra) => { t.code = 1; t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra }) }
   t.wait = ms => { t.now += ms; t.w.tick() }
+  t.look = ms => { for (; ms > 0; ms -= 5e3) t.wait(5e3) }
   t.last = () => t.calls.at(-1)
   return t
 }
@@ -175,25 +177,357 @@ test('a stream that stalls while playing is replaced', () => {
   assert.equal(t.last(), 'open vid2')
 })
 
-test('never plays out of sight, and returns to the live moment', () => {
+test('never plays out of sight, and goes on at once when someone returns, however late', () => {
   const t = setup()
   t.w.tick(); t.play(1)
-  t.w.setVisible(false)
-  assert.equal(t.last(), 'pause')
-  t.wait(MIN)
-  assert.equal(t.last(), 'pause')
-  t.w.setVisible(true)
-  assert.equal(t.last(), 'play')
-  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true)
-  assert.equal(t.last(), 'open vid1')
+  for (const [away, start] of [
+    [5e3, 'play'], [10 * MIN, 'play'], [160 * MIN, 'play'],   // a new player would show a still picture first
+    [10 * MIN, 'live'], [12 * 60 * MIN, 'live'],   // three hours behind in all, and more: to the live moment
+    [160 * MIN, 'play']
+  ]) {
+    const n = t.calls.length
+    t.w.setVisible(false); t.wait(away); t.w.setVisible(true)
+    assert.deepEqual(t.calls.slice(n), ['pause', start])
+  }
+  assert.match(t.logs.at(-1), /^NOW: Cam 1$/)
+  t.w.next(); t.play(2, { allowLiveDvr: false })   // a new camera is not behind
+  assert.match(t.logs.at(-1), /^NOW: Cam 2 .no rewind.$/)
   t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
-  assert.equal(t.last(), 'open vid2')
+  assert.equal(t.last(), 'play')
+})
+
+test('a camera that never loads is given up even if someone only looks briefly', () => {
+  const t = setup()
+  const look = () => { t.now += 3e3; t.w.tick(); t.w.setVisible(false); t.now += 6 * MIN; t.w.setVisible(true) }
+  t.w.tick(); t.play(1); look(); t.code = 2; look(); look()
+  t.w.next()                                       // here it all starts afresh
+  t.code = -1
+  for (let i = 0; i < 10; i++) look()
+  assert.ok(!t.logs.some(l => l.startsWith('SKIP')))   // it could still be an advert
+  look(); look()
+  assert.notEqual(t.onScreen, 'vid2')
+  assert.ok(t.logs.some(l => l.startsWith('SKIP: c2: no picture')))
+})
+
+test('after a long absence the next camera waits until someone really looks', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true); t.play(1)
+  t.look(15e3)
+  assert.equal(t.onScreen, 'vid1')
+  t.look(5e3)
+  assert.equal(t.onScreen, 'vid2')
+})
+
+test('short looks never bring another view, unless its light has gone', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  for (let i = 0; i < 40; i++) {
+    t.w.setVisible(false); t.wait(5 * MIN); t.w.setVisible(true)
+    t.code = 2; t.w.tick()                         // a check that comes before it moves again
+    t.play(1); t.look(15e3)
+    assert.equal(t.onScreen, 'vid1')
+  }
+  t.look(5e3)
+  assert.equal(t.onScreen, 'vid2')
+
+  const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.wait(9 * 60 * MIN)   // the sun has set there: sooner
+  dark.w.setVisible(true); dark.play(1); dark.w.tick(true); dark.w.tick(true); dark.look(5e3)
+  assert.equal(dark.onScreen, 'vid1')
+  dark.w.setVisible(false); dark.w.setVisible(true)
+  dark.code = 2; dark.w.tick()
+  assert.equal(dark.onScreen, 'vid1')              // not before it moves again
+  dark.play(1)
+  assert.equal(dark.onScreen, 'vid2')
+})
+
+test('when the connection is back, a picture that stands still gets a new player at once', () => {
+  const t = setup()
+  const during = f => { const n = t.calls.length; f(); return t.calls.slice(n) }
+  const stall = () => { t.code = 3; t.w.onState(3, { video_id: 'vid1' }) }
+  t.w.tick(); t.play(1)
+  assert.deepEqual(during(() => { t.w.setOnline(false); stall(); t.look(5 * MIN); t.w.setOnline(false) }), [])   // nothing would load
+  assert.deepEqual(during(() => t.w.setOnline(true)), ['open vid1'])
+  t.play(1)
+  // The same on waking up, if the connection comes later than the desktop.
+  t.w.setVisible(false); t.w.setOnline(false); t.wait(MIN)
+  assert.deepEqual(during(() => { t.w.setVisible(true); stall(); t.wait(4e3) }), ['play'])
+  assert.deepEqual(during(() => t.w.setOnline(true)), ['open vid1'])
+  // It may be back too early for the new player. One that does not load gets a second try, but only one,
+  t.wait(5e3)
+  assert.deepEqual(during(() => t.wait(100)), ['open vid1'])
+  assert.deepEqual(during(() => t.wait(10e3)), ['play'])
+  t.w.setOnline(false)
+  assert.deepEqual(during(() => { t.w.setOnline(true); t.wait(5100) }), ['open vid1', 'open vid1'])
+  // and one that has loaded gets its time: it may be showing an advert.
+  t.play(1); t.w.setOnline(false); stall(); t.w.setOnline(true); t.code = 3
+  assert.deepEqual(during(() => t.look(MIN)), [])
+  // Never out of sight.
+  t.play(1); t.w.setOnline(false); stall(); t.now += 2e3; t.w.setVisible(false)
+  assert.deepEqual(during(() => { t.w.setOnline(true); t.wait(MIN) }), [])
+  assert.deepEqual(during(() => t.w.setVisible(true)), ['open vid1'])
+})
+
+// Measured on real Macs: it goes on if it still has some video in store, and else not at all.
+test('after a lost connection the player has a short chance to go on', () => {
+  const t = setup()
+  const lose = () => { t.w.setVisible(false); t.w.setOnline(false); t.wait(MIN); t.w.setOnline(true); t.w.setVisible(true) }
+  const opens = () => t.calls.filter(c => c.startsWith('open')).length
+  t.w.tick(); t.play(1)
+  lose(); t.now += 500; t.play(1); t.look(20e3)
+  assert.equal(opens(), 1)
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' })   // now the store is used up
+  t.now += 1500; t.w.tick(true)
+  assert.equal(opens(), 1)
+  t.now += 100; t.w.tick(true)
+  assert.equal(opens(), 2)
+  t.play(1)
+  lose(); t.code = 3; t.now += 1600; t.w.tick(true)
+  assert.equal(opens(), 3)
+  t.play(1); lose(); t.now += 1600                 // in a look that is too short, the next one gets the new player
+  t.w.setVisible(false); t.w.setVisible(true)
+  assert.equal(opens(), 4)
+  t.play(1); t.look(MIN)                           // gone and back while in view: it does not notice at first
+  t.w.setOnline(false); t.w.setOnline(true); t.look(20e3)
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.now += 1600; t.w.tick(true)
+  assert.equal(opens(), 5)
+  t.play(1); lose(); t.play(1); t.look(MIN)        // after a minute all is well again
+  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true); t.code = 3; t.now += 3e3; t.w.tick(true)
+  assert.equal(opens(), 5)
+})
+
+test('a new player that has not loaded after five seconds gets one more try', () => {
+  const t = setup()
+  const opens = () => t.calls.filter(c => c.startsWith('open')).join()
+  t.w.tick(); t.wait(5e3)
+  assert.equal(opens(), 'open vid1')
+  t.wait(100)
+  assert.equal(opens(), 'open vid1,open vid1')
+  t.look(20e3)
+  assert.equal(opens(), 'open vid1,open vid1')     // on a slow connection, more tries would only do harm
+  t.wait(100)
+  assert.equal(t.last(), 'open vid2')              // then the next camera, as ever
+  t.code = -1; t.look(MIN)                         // this one has loaded, perhaps with an advert
+  assert.equal(opens(), 'open vid1,open vid1,open vid2')
+
+  const slow = setup()                             // starts, but stalls again and again: no reason
+  slow.w.tick(); slow.play(1); slow.code = 3; slow.w.onState(3, { video_id: 'vid1' }); slow.look(MIN)
+  assert.equal(slow.calls.length, 1)
+})
+
+test('no camera is blamed for a lost connection', () => {
+  const t = setup()
+  t.w.tick(); t.play(1); t.w.setOnline(false)
+  t.w.onState(0, { video_id: 'vid1' })             // "the stream has ended"
+  assert.equal(t.onScreen, null)
+  assert.equal(t.saved.now, undefined)
+  t.look(MIN); t.w.next()
+  t.w.setVisible(false); t.wait(MIN); t.w.setVisible(true); t.look(MIN)
+  assert.equal(t.onScreen, null)
+  t.w.setOnline(true)
+  assert.equal(t.onScreen, 'vid1')
+  t.play(1); t.w.setVisible(false); t.w.setOnline(false); t.w.onError(5); t.w.setOnline(true); t.w.onError(5)
+  assert.equal(t.onScreen, null)                   // out of sight
+  t.w.setVisible(true)
+  assert.equal(t.last(), 'open vid1')
+  t.play(1); t.w.setOnline(false); t.w.setOnline(true); t.w.onError(5)   // back, but this comes from before
+  assert.equal(t.last(), 'open vid1')
+  assert.deepEqual(t.logs.filter(l => /LINE$|SKIP/.test(l)), ['OFFLINE', 'ONLINE', 'OFFLINE', 'ONLINE', 'OFFLINE', 'ONLINE'])
+  t.w.onError(5)
+  assert.match(t.logs.at(-1), /^SKIP: c1/)         // now it is the camera
+
+  const login = setup()                            // no Wi-Fi yet
+  login.w.setOnline(false); login.w.tick()
+  assert.deepEqual(login.calls, [])
+  login.w.setOnline(true)
+  assert.deepEqual(login.calls, ['open vid1'])
+})
+
+test('another connection, or waking up: the player stays, but not if it stands still', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  const n = t.calls.length
+  t.w.setOnline(true); t.wait(5e3)
+  assert.equal(t.calls.length, n)
+  t.w.setVisible(false); t.wait(MIN); t.w.setOnline(true); t.w.setVisible(true)
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.wait(3e3)
+  assert.deepEqual(t.calls.slice(n), ['pause', 'play'])
+  t.wait(100)
+  assert.equal(t.last(), 'open vid1')
+  t.code = 3; t.w.setOnline(true); t.look(MIN)     // the new one may be showing an advert
+  assert.equal(t.calls.length, n + 3)
+})
+
+test('the log tells when the desktop stood still after a return', () => {
+  const t = setup()
+  const still = () => t.logs.filter(m => m.startsWith('STILL'))
+  t.w.tick(); t.now += 3e3; t.play(1)              // a new player always needs a moment
+  t.w.onError(150); t.now += 3e3                   // covered before the next one has loaded
+  t.w.setVisible(false); t.w.setVisible(true); t.play(2)
+  t.w.onError(150); t.play(3)
+  t.w.setVisible(false); t.now += 10 * MIN; t.w.setVisible(true); t.now += 300; t.play(3)
+  t.look(MIN)
+  t.w.setVisible(false)
+  assert.deepEqual(still(), [])
+  t.now += 10 * MIN; t.w.setVisible(true); t.now += 4e3; t.play(3)
+  assert.deepEqual(still(), ['STILL: Cam 3, for 4 s after 10 min out of sight'])
+  t.w.setVisible(false); t.now += 7 * MIN; t.w.setVisible(true); t.now += 3e3; t.w.setVisible(false)
+  assert.equal(still()[1], 'STILL: Cam 3, for 3 s after 7 min out of sight, then the desktop was covered again')
+  t.w.setVisible(true); t.code = 1; t.wait(5e3); t.w.setVisible(false)
+  assert.equal(still().length, 2)                  // YouTube's message got lost, but it moves
+  t.now += 6 * MIN; t.w.setVisible(true); t.now += 200; t.play(3); t.now += 300
+  t.code = 3; t.w.onState(3, { video_id: 'vid3' }); t.now += 5e3; t.w.setVisible(false)
+  assert.equal(still().pop(), 'STILL: Cam 3, for 5 s after 6 min out of sight, then the desktop was covered again')
+  t.w.setVisible(true); t.now += 500; t.w.setVisible(false)
+  assert.equal(still().length, 3)                  // only swiped past
+  t.w.setVisible(true)
+  for (let i = 0; i < 5; i++) t.w.onError(5)       // nothing left to show
+  t.now += 2e3; t.w.setVisible(false)
+  assert.match(still().pop(), /no picture/)
+})
+
+// YouTube's player sometimes insists on a place that the stream no longer has. Seen on a real Mac after a minute.
+test('a stream that cannot go on after a return is opened again soon, but only once', () => {
+  for (const away of [5e3, MIN, 10 * MIN]) {
+    const t = setup()
+    t.w.tick(); t.play(1); t.look(2 * MIN)
+    t.w.setVisible(false); t.wait(away); t.w.setVisible(true)
+    t.code = 3; t.w.onState(3, { video_id: 'vid1' })
+    t.wait(3e3)
+    assert.equal(t.last(), 'play')
+    t.wait(100)
+    assert.equal(t.last(), 'open vid1')
+    const n = t.calls.length
+    t.code = 3; t.look(60e3)                       // from here on, as patient as with any other:
+    t.play(1)                                      // it may be showing an advert
+    assert.match(t.logs.at(-1), /^STILL: Cam 1, for 63 s after/)
+    t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.look(60e3)   // a slow connection: no reason
+    assert.ok(!t.calls.slice(n).some(c => c.startsWith('open')))
+  }
+
+  const late = setup()                             // if it has had its time: the next one
+  late.w.tick(); late.play(1)
+  late.w.setVisible(false); late.wait(60 * MIN); late.w.setVisible(true)
+  late.code = 3; late.wait(3100)
+  assert.equal(late.last(), 'open vid2')
+
+  const dark = setup({ cams: [{ ...cam(1, 10), light: { dusk: 0 } }, cam(2)] })
+  dark.now += 6.2 * 60 * MIN                       // or its light has gone
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.wait(15 * MIN); dark.w.setVisible(true)
+  dark.code = 3; dark.wait(3100)
+  assert.equal(dark.last(), 'open vid2')
+})
+
+// New players took so many seconds to show their picture (null: the desktop was
+// out of sight meanwhile). That one stopped again after a minute does not count.
+function after (...loads) {
+  const t = setup()
+  t.w.tick()
+  loads.forEach((seconds, i) => {
+    if (i) { t.now += 24 * 60 * MIN; t.w.next() }
+    if (seconds === null) { t.now += 1e3; t.w.setVisible(false); t.now += MIN; t.w.setVisible(true) }
+    t.now += (seconds ?? 1) * 1e3
+    t.play(+t.onScreen.at(-1))
+    t.look(MIN)
+    t.code = 3; t.w.onState(3, { video_id: t.onScreen })
+    t.play(+t.onScreen.at(-1))
+  })
+  return t
+}
+
+// How many seconds does this one get, before another one is opened?
+function patience (t) {
+  const n = t.calls.length
+  for (let s = 0; s < 60; s++) {
+    t.now += 1e3; t.w.tick(true)
+    if (t.calls.slice(n).some(c => c.startsWith('open'))) return s
+  }
+}
+
+function followsTheConnection (gets, least) {
+  assert.equal(gets(2, 2, 2), least)
+  assert.deepEqual([gets(8), gets(2, 2, 40), gets(2, 40, 2)], [least, least, least])   // one slow start or one advert says nothing
+  assert.deepEqual([gets(8, 9), gets(8, 9, 2), gets(8, 9, 11)], [8, 8, 9])             // but two slow ones do
+  assert.equal(gets(8, 9, 2, 2), least)
+  assert.equal(gets(8, 9, null, null), 8)                                              // out of sight it is no measure
+  assert.equal(gets(40, 40, 40), 12)
+}
+
+test('on a slow connection the old player gets as long as new ones take', () => {
+  followsTheConnection((...loads) => {
+    const t = after(...loads)
+    t.w.setVisible(false); t.now += MIN; t.w.setVisible(true)
+    t.code = 3; t.w.onState(3, { video_id: t.onScreen })
+    return patience(t)
+  }, 3)
+})
+
+test('and a new player gets as long to load, before there is one more try', () => {
+  followsTheConnection((...loads) => {
+    const t = after(...loads)
+    t.now += 24 * 60 * MIN; t.w.next()
+    return patience(t)
+  }, 5)
+})
+
+test('short looks are enough for all this, even if the regular check never falls into one', () => {
+  const look = (t, moves) => {
+    t.w.setVisible(false); t.now += 10 * MIN
+    const n = t.calls.length
+    t.w.setVisible(true); t.now += 500
+    if (moves) t.play(1)
+    if (moves === 'briefly') { t.now += 300; t.code = 3; t.w.onState(3, { video_id: 'vid1' }) }
+    t.now += 2500
+    return t.calls.slice(n)
+  }
+  const t = setup({ cams: [cam(1)] })              // it cannot go on: opened again after 3 s in all
+  t.w.tick(); t.play(1)
+  for (let i = 0; i < 2; i++) assert.deepEqual(look(t, false), ['play'])
+  assert.deepEqual(look(t, false), ['open vid1'])
+  for (let i = 0; i < 9; i++) assert.deepEqual(look(t, i % 2 === 0), ['play'])   // slow now and then: no reason
+  look(t, true); look(t, false); look(t, false)
+  t.code = 3; t.wait(3e3)                          // the last of these looks is longer
+  assert.equal(t.last(), 'open vid1')
+  look(t, true)
+  for (let i = 0; i < 2; i++) assert.deepEqual(look(t, 'briefly'), ['play'])     // moving for a moment is not enough
+  assert.deepEqual(look(t, 'briefly'), ['open vid1'])
+  look(t, true); look(t, false); look(t, true); t.wait(5e3)      // it went on: a new count
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.wait(3e3)
+  assert.equal(t.last(), 'play')
+
+  const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.now += 9 * 60 * MIN; dark.w.setVisible(true); dark.play(1)
+  look(dark, true)
+  assert.equal(dark.onScreen, 'vid1')
+  look(dark, true)
+  assert.equal(dark.onScreen, 'vid2')
+})
+
+test('once the picture has moved for a minute after a return, an advert may take its time', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true); t.play(1)
+  for (let i = 0; i < 20; i++) { t.now += 1e3; t.w.tick(true) }                  // not even half a minute yet
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.wait(5e3)
+  assert.equal(t.last(), 'open vid1')
+  t.play(1)
+  t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true); t.play(1); t.look(MIN)
+  const n = t.calls.length
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.look(MIN)
+  assert.equal(t.calls.length, n)
 })
 
 test('a stream that starts after being covered is paused', () => {
   const t = setup()
   t.w.tick(); t.w.setVisible(false); t.play(1)
   assert.equal(t.last(), 'pause')
+  t.w.setVisible(true); t.now += 500; t.w.setVisible(false); t.now += MIN; t.play(1)
+  assert.equal(t.last(), 'pause')
+  assert.ok(!t.logs.some(l => l.startsWith('STILL')))   // nobody saw it stand still
 })
 
 test('next moves on, hidden cameras stay away, and a restart carries on', () => {
@@ -260,25 +594,28 @@ test('a restart does not return to a camera that is being rested', () => {
   assert.equal(t.last(), 'open vid2')
 })
 
-test('the only camera left starts again after the desktop was covered for long', () => {
+test('the only camera left is opened again if it cannot go on', () => {
   const t = setup({ cams: [cam(1)] })
   t.w.tick(); t.play(1)
   t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'play')
+  t.code = 3; t.wait(3100)
   assert.equal(t.last(), 'open vid1')
 })
 
 test('when the connection returns, a rest ends early', () => {
   const t = setup({ cams: Array.from({ length: 25 }, (_, i) => cam(i)) })
   const refuse = () => { for (let i = 0; i < 5; i++) t.w.onError(5) }
+  const back = () => { t.w.setOnline(false); t.w.setOnline(true) }
   t.w.tick(); refuse(); t.wait(MIN); refuse()
   t.w.setVisible(false); t.w.setVisible(true)
   assert.equal(t.onScreen, null)                   // being uncovered does not end it
-  t.w.online()
+  back()
   assert.ok(t.onScreen)
   refuse(); t.wait(MIN)
   assert.ok(t.onScreen)                            // the waits start from one minute again
   refuse()
-  t.w.setVisible(false); t.w.online()
+  t.w.setVisible(false); back()
   assert.equal(t.onScreen, null)                   // nobody can see it
   t.w.setVisible(true)
   assert.ok(t.onScreen)
