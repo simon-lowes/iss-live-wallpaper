@@ -225,10 +225,19 @@ test('after waking up, the connection coming back does not bring a new player at
   t.w.tick(); t.play(1)
   t.w.setVisible(false); t.wait(2 * MIN); t.w.setVisible(true)
   t.code = 3; t.w.onState(3, { video_id: 'vid1' })
-  t.w.online()
+  t.wait(8e3); t.w.online(); t.wait(5e3)
   assert.equal(t.last(), 'play')
-  t.look(15e3)
+  t.look(10e3)
   assert.equal(t.last(), 'open vid1')              // but soon, if it does not go on by itself
+
+  t.w.setVisible(false); t.w.setVisible(true)      // and at once if it has never played,
+  let n = t.calls.length
+  t.w.online()
+  assert.deepEqual(t.calls.slice(n), ['open vid1'])
+  t.play(1); t.w.onState(3, { video_id: 'vid1' })  // or if it stopped while in view
+  n = t.calls.length
+  t.w.online()
+  assert.deepEqual(t.calls.slice(n), ['open vid1'])
 })
 
 test('the log tells when the desktop stood still after a return', () => {
@@ -261,6 +270,24 @@ test('a stream that cannot go on after a long absence is opened again soon, but 
   const n = t.calls.length
   t.code = 3; t.look(60e3)                         // from here on, as patient as with any other
   assert.ok(!t.calls.slice(n).some(c => c.startsWith('open')))
+
+  const late = setup()                             // if it has had its time: the next one
+  late.w.tick(); late.play(1)
+  late.w.setVisible(false); late.wait(60 * MIN); late.w.setVisible(true)
+  late.code = 3; late.look(15e3)
+  assert.equal(late.last(), 'open vid2')
+})
+
+test('an advert after a return may take its time', () => {
+  const advert = t => { t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.look(60e3); assert.deepEqual(t.calls.filter(c => c.startsWith('open')), ['open vid1']) }
+  const short = setup()
+  short.w.tick(); short.play(1)
+  short.w.setVisible(false); short.wait(MIN); short.w.setVisible(true)
+  advert(short)
+  const long = setup()
+  long.w.tick(); long.play(1)
+  long.w.setVisible(false); long.wait(10 * MIN); long.w.setVisible(true); long.play(1); long.look(MIN)
+  advert(long)                                     // it has gone on for a minute: no more doubt
 })
 
 test('a stream that starts after being covered is paused', () => {
