@@ -106,7 +106,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     .map(c => [score(c, now(), cells, state), c])
     .sort((a, b) => b[0] - a[0])
 
-  const stood = () => `${current ? current.name : 'no picture'}, for ${Math.round((now() - back) / 1e3)} s after ${Math.round((back - hiddenAt) / 60e3)} min out of sight`
+  // Standing still although it has shown its picture before. Moving for a moment
+  // does not count as going on: a look has to end with a moving picture.
+  const stopped = () => returning || !(playing || fresh)
+  const still = () => now() - (returning ? back : asked)
+  const stood = () => `${current ? current.name : 'no picture'}, for ${Math.round(still() / 1e3)} s after ${Math.round((back - hiddenAt) / 60e3)} min out of sight`
 
   const report = () => save(state, current && playing ? current : null, ranked())
 
@@ -200,6 +204,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (code === 1 && !playing) return this.onState(code, video)
       if (code === 1) {
         asked = now()
+        waited = 0
         returning = false
         if (doubt) doubt--
       } else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
@@ -225,9 +230,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // YouTube's documentation, so only a clear "false" counts.
       if (video.isLive === false && video.author) return fail('no longer live')
       const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
-      if (returning && now() - back > 2e3) log(`STILL: ${stood()}`)
+      if (stopped() && still() > 2e3) log(`STILL: ${stood()}`)
       returning = fresh = false
-      waited = 0
       playing = true
       failed = []
       retryWait = RETRY_WAIT
@@ -265,8 +269,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (v === visible) return
       visible = v
       if (!v) {
-        if (returning) log(`STILL: ${stood()}, then the desktop was covered again`)
-        if (returning) waited += now() - asked
+        if (stopped()) {
+          log(`STILL: ${stood()}, then the desktop was covered again`)
+          waited += now() - asked
+        } else waited = 0
         returning = false
         hiddenAt = now()
         return player.pause()

@@ -243,21 +243,27 @@ test('after waking up, the connection coming back does not bring a new player at
 test('the log tells when the desktop stood still after a return', () => {
   const t = setup()
   const still = () => t.logs.filter(m => m.startsWith('STILL'))
-  t.w.tick(); t.play(1)
-  t.w.setVisible(false); t.now += 10 * MIN; t.w.setVisible(true); t.now += 300; t.play(1)
+  t.w.tick(); t.now += 3e3; t.play(1)              // a new player always needs a moment
+  t.w.onError(150); t.now += 3e3                   // covered before the next one has loaded
+  t.w.setVisible(false); t.w.setVisible(true); t.play(2)
+  t.w.onError(150); t.play(3)
+  t.w.setVisible(false); t.now += 10 * MIN; t.w.setVisible(true); t.now += 300; t.play(3)
   t.look(MIN)
   t.w.setVisible(false)
   assert.deepEqual(still(), [])
-  t.now += 10 * MIN; t.w.setVisible(true); t.now += 4e3; t.play(1)
-  assert.deepEqual(still(), ['STILL: Cam 1, for 4 s after 10 min out of sight'])
+  t.now += 10 * MIN; t.w.setVisible(true); t.now += 4e3; t.play(3)
+  assert.deepEqual(still(), ['STILL: Cam 3, for 4 s after 10 min out of sight'])
   t.w.setVisible(false); t.now += 7 * MIN; t.w.setVisible(true); t.now += 3e3; t.w.setVisible(false)
-  assert.equal(still()[1], 'STILL: Cam 1, for 3 s after 7 min out of sight, then the desktop was covered again')
+  assert.equal(still()[1], 'STILL: Cam 3, for 3 s after 7 min out of sight, then the desktop was covered again')
   t.w.setVisible(true); t.code = 1; t.wait(5e3); t.w.setVisible(false)
   assert.equal(still().length, 2)                  // YouTube's message got lost, but it moves
+  t.now += 6 * MIN; t.w.setVisible(true); t.now += 200; t.play(3); t.now += 300
+  t.code = 3; t.w.onState(3, { video_id: 'vid3' }); t.now += 5e3; t.w.setVisible(false)
+  assert.equal(still().pop(), 'STILL: Cam 3, for 5 s after 6 min out of sight, then the desktop was covered again')
   t.w.setVisible(true)
   for (let i = 0; i < 5; i++) t.w.onError(5)       // nothing left to show
   t.w.setVisible(false)
-  assert.match(still()[2], /no picture/)
+  assert.match(still().pop(), /no picture/)
 })
 
 test('a stream that cannot go on after a long absence is opened again soon, but only once', () => {
@@ -271,6 +277,8 @@ test('a stream that cannot go on after a long absence is opened again soon, but 
   assert.equal(t.last(), 'open vid1')
   const n = t.calls.length
   t.code = 3; t.look(60e3)                         // from here on, as patient as with any other
+  t.play(1)
+  assert.match(t.logs.at(-1), /^STILL: Cam 1, for 71 s after 10 min/)
   assert.ok(!t.calls.slice(n).some(c => c.startsWith('open')))
 
   const late = setup()                             // if it has had its time: the next one
@@ -293,6 +301,7 @@ test('short looks are enough for all this, even if the regular check never falls
     const n = t.calls.length
     t.w.setVisible(true); t.now += 500
     if (moves) t.play(1)
+    if (moves === 'briefly') { t.now += 300; t.code = 3; t.w.onState(3, { video_id: 'vid1' }) }
     t.now += 2500
     return t.calls.slice(n)
   }
@@ -304,6 +313,12 @@ test('short looks are enough for all this, even if the regular check never falls
   look(t, true); look(t, false); look(t, false); look(t, false); look(t, false)
   t.code = 3; t.wait(3e3)                          // the last of these looks is longer
   assert.equal(t.last(), 'open vid1')
+  look(t, true)
+  for (let i = 0; i < 5; i++) assert.deepEqual(look(t, 'briefly'), ['play'])     // moving for a moment is not enough
+  assert.deepEqual(look(t, 'briefly'), ['open vid1'])
+  look(t, true); look(t, false); look(t, false); look(t, true); t.wait(5e3)      // it went on: a new count
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' }); t.wait(5e3)
+  assert.equal(t.last(), 'play')
 
   const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
   dark.w.tick(); dark.play(1)
