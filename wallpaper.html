@@ -82,7 +82,11 @@ function onYouTubeIframeAPIReady () {
   aurora()
   setInterval(aurora, AURORA_AGE)
   wallpaper.tick()
-  setInterval(() => wallpaper.tick(), 5000)
+  setInterval(() => {
+    wallpaper.tick()
+    // Should macOS miss that the connection is back, nothing would ever move again. So ask YouTube too.
+    if (!pendingOnline && pendingVisible) fetch('https://www.youtube.com/generate_204', { mode: 'no-cors', cache: 'no-store' }).then(() => setOnline(true), () => {})
+  }, 5000)
 }
 function play () { if (pendingVisible) yt?.playVideo?.() }
 function setVisible (v) { pendingVisible = v; wallpaper?.setVisible(v); if (v) soon() }
