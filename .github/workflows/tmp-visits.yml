@@ -1,4 +1,4 @@
-name: Temporary - back to a live stream
+name: Temporary - back after half an hour
 on:
   push:
     branches: [claude/sleepy-bardeen-xdu844]
@@ -10,11 +10,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-latest, what: rewind }
-          - { os: macos-latest, what: liveonly }
-          - { os: xcode-27, what: liveonly }
+          - { os: macos-latest, what: clip, plan: "c1800,3 c3,3" }
+          - { os: xcode-27, what: clip, plan: "s1800,3 s3,3" }
+          - { os: macos-latest, what: live, plan: "c1800,6 c3,3" }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -22,17 +22,9 @@ jobs:
           echo "VERSION macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)); WebKit $(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info CFBundleVersion)"
           printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/away tmp-mac/away.swift
           git fetch -q origin pull/9/head && git show 003813a:tmp-mac/answer_mac.js > /tmp/clip.js
-          if [ ${{ matrix.what }} = rewind ]; then python3 tmp-mac/probe.py /tmp/clip.js 300 https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8 true
-          else python3 tmp-mac/probe.py /tmp/clip.js 300 https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8 false; fi
-      - name: With rewind, really away for more than five minutes
-        if: matrix.what == 'rewind'
-        run: RELOAD='5 * 60e3' tmp-mac/visits.sh HEAD rewind-fix on "c3,4 c330,6 c3,4"
-      - name: Without rewind, the old version
-        if: matrix.what == 'liveonly'
-        run: RELOAD=30e3 tmp-mac/visits.sh 852323d liveonly-main on "c3,4 c45,6 c45,2 c3,4"
-      - name: Without rewind, the new version
-        if: matrix.what == 'liveonly' && always()
-        run: RELOAD=30e3 tmp-mac/visits.sh HEAD liveonly-fix on "c3,4 c45,6 c45,2 c3,4 c90,6"
+          if [ ${{ matrix.what }} = live ]; then python3 tmp-mac/probe.py /tmp/clip.js 300 https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8 true
+          else python3 tmp-mac/probe.py /tmp/clip.js 1200; fi
+      - run: RELOAD='5 * 60e3' POLL=no tmp-mac/visits.sh HEAD half-hour-${{ matrix.what }} on "${{ matrix.plan }}"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "live-${{ matrix.os }}-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }
+        with: { name: "half-hour-${{ matrix.os }}-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }
