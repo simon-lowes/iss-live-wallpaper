@@ -1,0 +1,35 @@
+#!/bin/bash
+# wake.sh commit label on|off "w30,10 n3-40,15 ..." : the screen sleeps for so many seconds, then is awake for so many; n3- : meanwhile there is no network, and it comes back 3 s after waking
+set -e; here=$PWD; d=$(mktemp -d); git worktree add -q -f "$d/app" "$1"; cd "$d/app"
+python3 "$here/tmp-mac/instrument.py" "${RELOAD:-300e3}" poll
+pkill -x away || true; rm -f ~/.local/share/iss-wallpaper/webcam.log /tmp/asleep; : > /tmp/trace.txt; mkdir -p /tmp/shots
+"$here/tmp-mac/lpm.sh" "$3"
+say() { perl -MTime::HiRes=time -e 'printf "%d USER %s\n", time * 1000, $ARGV[0]' "$1" >> /tmp/trace.txt; }
+IF=$(route -n get default | awk '/interface/ {print $2}'); trap 'sudo ifconfig $IF up' EXIT; echo "network interface $IF"
+mkdir -p /tmp/a-folder; open /tmp/a-folder; sleep 3
+mkfifo "$d/cmd"; /tmp/away < "$d/cmd" & exec 3> "$d/cmd"
+case "$4" in *s*) echo full >&3; sleep 4; open -a Finder; sleep 3;; esac
+./install.sh > /tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
+for i in $(seq 80); do grep -q "SCREEN MOVING" /tmp/trace.txt && break; sleep 0.5; done; sleep 6
+n=0; for v in $4; do n=$((n + 1)); late=""; remedy=""; w=${v#[wbcsf]}; case $v in r*) remedy=${v%%-*}; remedy=${remedy#r}; late=2; w=${v#*-};; n*) late=${v%%-*}; late=${late#n}; w=${v#*-};; esac; away=${w%,*}; back=${w#*,}
+  say "== visit $n leaves $v"; at=$(wc -l < /tmp/trace.txt); kind=${v:0:1}
+  if [ "$kind" = c ] || [ "$kind" = s ]; then
+    [ "$kind" = c ] && echo cover >&3 || echo front >&3; sleep "$away"; say "== visit $n returns"; [ "$kind" = c ] && echo uncover >&3 || open -a Finder
+    (sleep 1; screencapture -x -t jpg "/tmp/shots/$2-$n.jpg" || true) & sleep "$back"; continue
+  fi
+  pmset displaysleepnow || true; sleep 2
+  tail -n +"$at" /tmp/trace.txt | grep -q "asleep=true" && real="really" || { touch /tmp/asleep; real="only told so"; }
+  echo "visit $n: the screen is asleep ($real)"
+  case $v in f*) sleep $((away - 35)); sudo ifconfig "$IF" down; say "network down"; sleep 20; sudo ifconfig "$IF" up; say "network switched on"; sleep 15;;
+  b*) sudo ifconfig "$IF" down; say "network down"; sleep $((away - 15)); sudo ifconfig "$IF" up; say "network switched on"; sleep 15;;
+  *) if [ -n "$late" ]; then sudo ifconfig "$IF" down; say "network down"; fi; sleep "$away";; esac
+  say "== visit $n returns"; caffeinate -u -t 3 & rm -f /tmp/asleep
+  if [ -n "$late" ]; then (sleep "$late"; sudo ifconfig "$IF" up; say "network switched on"; for i in $(seq 150); do nc -z -G 1 -w 1 "$HOST" 443 2> /dev/null && break; sleep 0.1; done; say "network works"
+    case "$remedy" in seek) echo 'player.live()';; pp) echo 'yt.pauseVideo(); yt.playVideo()';; esac > /tmp/do.new; [ -s /tmp/do.new ] && mv /tmp/do.new /tmp/do) & fi
+  (sleep 1; for p in a b c; do screencapture -x -t jpg "/tmp/shots/$2-$n$p.jpg" || true; sleep 3; done) &
+  sleep "$back"
+done
+say "== end"; sleep 1; echo quit >&3; exec 3>&-
+echo "===== $2 (Low Power Mode: $(/tmp/islow && echo on || echo off))"; cp /tmp/trace.txt "/tmp/shots/trace-$2.txt"
+python3 "$here/tmp-mac/report.py"; sed 's/^/  == /' ~/.local/share/iss-wallpaper/webcam.log
+launchctl bootout "gui/$(id -u)/com.simonlowes.webcam-wallpaper" 2> /dev/null || true; "$here/tmp-mac/lpm.sh" off
