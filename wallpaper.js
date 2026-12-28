@@ -14,7 +14,7 @@ const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
-const RESUME_LIMIT = 10e3          // if it stands still this long, open it again
+const RESUME_LIMIT = 10e3          // if it stands still this long in all, open it again
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
 const DARK_CHECKS = 3              // or, if this one's light has gone, for so many checks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -92,6 +92,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let hiddenAt = 0
   let back = 0                                     // when the desktop last came into view
   let returning = false                            // in view again, but not moving yet
+  let waited = 0                                   // how long it stood still in earlier looks
   let doubt = 0                                    // checks left in which it may not go on
   let fresh = false                                // a new player, which has not played yet
   let unlit = 0                                    // checks in view since its light has gone
@@ -113,7 +114,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     fresh = true
-    doubt = unlit = 0
+    doubt = waited = 0
     asked = now()
     player.open(cam.youtube)
   }
@@ -144,6 +145,20 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     if (best) load(best[1])
     else if (current && playing) state.since = now()   // nothing better: stay put
     else if (!current) resting = now() + RETRY_WAIT
+  }
+
+  // It does not go on: open it again, or the next one if it has had its time.
+  function reopen () {
+    const before = current
+    if (due()) choose()
+    if (current === before) load(current)
+  }
+
+  // Another view, if it is time. Only while this one moves: a new player stands
+  // still at first, for most of a short look.
+  function turn () {
+    unlit = dark() ? unlit + 1 : 0
+    if (unlit >= DARK_CHECKS || (due() && now() - back >= LONG_LOOK)) { unlit = 0; choose(); report() }
   }
 
   function fail (why) {
@@ -191,18 +206,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
       if (now() - asked > patience) return fail('no picture')
-      if (doubt && now() - asked > RESUME_LIMIT) {
-        const before = current
-        if (due()) choose()
-        if (current === before) load(current)
-        return
-      }
+      if (doubt && waited + now() - asked > RESUME_LIMIT) return reopen()
       // Standing still. Not while it buffers: a live stream would start over.
       if (code !== 1 && code !== 3) player.play()
-      if (code !== 1) return
-      // A new player stands still at first, for most of a short look.
-      unlit = dark() ? unlit + 1 : 0
-      if (unlit >= DARK_CHECKS || (due() && now() - back >= LONG_LOOK)) { unlit = 0; choose(); report() }
+      if (code === 1) turn()
     },
 
     // YouTube's onStateChange. `video` is its getVideoData().
@@ -220,6 +227,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
       if (returning && now() - back > 2e3) log(`STILL: ${stood()}`)
       returning = fresh = false
+      waited = 0
       playing = true
       failed = []
       retryWait = RETRY_WAIT
@@ -230,7 +238,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         log(`NOW: ${current.name}`)
       }
       report()
-      if (!visible) player.pause()
+      if (visible) turn()                          // a short look may end before the next check
+      else player.pause()
     },
 
     // YouTube's onError: 100 gone, 101/150 refused, 152/153 player not recognised.
@@ -257,6 +266,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       visible = v
       if (!v) {
         if (returning) log(`STILL: ${stood()}, then the desktop was covered again`)
+        if (returning) waited += now() - asked
         returning = false
         hiddenAt = now()
         return player.pause()
@@ -267,7 +277,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // moves it to the live moment where needed). A new one would stand still.
       returning = true
       if (back - hiddenAt >= LONG_AWAY) doubt = 12
-      player.play()
+      if (doubt && waited > RESUME_LIMIT) reopen()   // it had its chance in earlier looks
+      else player.play()
     },
 
     next (nowHidden = hidden) {

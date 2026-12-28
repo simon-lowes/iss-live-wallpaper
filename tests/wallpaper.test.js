@@ -211,12 +211,12 @@ test('short looks never bring another view, unless its light has gone', () => {
   const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
   dark.w.tick(); dark.play(1)
   dark.w.setVisible(false); dark.wait(9 * 60 * MIN)   // the sun has set there: sooner
-  dark.w.setVisible(true); dark.play(1); dark.look(10e3)
+  dark.w.setVisible(true); dark.play(1); dark.look(5e3)
   assert.equal(dark.onScreen, 'vid1')
   dark.w.setVisible(false); dark.w.setVisible(true)
   dark.code = 2; dark.w.tick()
   assert.equal(dark.onScreen, 'vid1')              // not before it moves again
-  dark.play(1); dark.look(5e3)
+  dark.play(1)
   assert.equal(dark.onScreen, 'vid2')
 })
 
@@ -252,6 +252,8 @@ test('the log tells when the desktop stood still after a return', () => {
   assert.deepEqual(still(), ['STILL: Cam 1, for 4 s after 10 min out of sight'])
   t.w.setVisible(false); t.now += 7 * MIN; t.w.setVisible(true); t.now += 3e3; t.w.setVisible(false)
   assert.equal(still()[1], 'STILL: Cam 1, for 3 s after 7 min out of sight, then the desktop was covered again')
+  t.w.setVisible(true); t.code = 1; t.wait(5e3); t.w.setVisible(false)
+  assert.equal(still().length, 2)                  // YouTube's message got lost, but it moves
   t.w.setVisible(true)
   for (let i = 0; i < 5; i++) t.w.onError(5)       // nothing left to show
   t.w.setVisible(false)
@@ -276,6 +278,40 @@ test('a stream that cannot go on after a long absence is opened again soon, but 
   late.w.setVisible(false); late.wait(60 * MIN); late.w.setVisible(true)
   late.code = 3; late.look(15e3)
   assert.equal(late.last(), 'open vid2')
+
+  const dark = setup({ cams: [{ ...cam(1, 10), light: { dusk: 0 } }, cam(2)] })
+  dark.now += 6.2 * 60 * MIN                       // or its light has gone
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.wait(15 * MIN); dark.w.setVisible(true)
+  dark.code = 3; dark.look(15e3)
+  assert.equal(dark.last(), 'open vid2')
+})
+
+test('short looks are enough for all this, even if the regular check never falls into one', () => {
+  const look = (t, moves) => {
+    t.w.setVisible(false); t.now += 10 * MIN
+    const n = t.calls.length
+    t.w.setVisible(true); t.now += 500
+    if (moves) t.play(1)
+    t.now += 2500
+    return t.calls.slice(n)
+  }
+  const t = setup({ cams: [cam(1)] })              // it cannot go on: opened again after 10 s in all
+  t.w.tick(); t.play(1)
+  for (let i = 0; i < 4; i++) assert.deepEqual(look(t, false), ['play'])
+  assert.deepEqual(look(t, false), ['open vid1'])
+  for (let i = 0; i < 9; i++) assert.deepEqual(look(t, i % 3 === 0), ['play'])   // slow now and then: no reason
+  look(t, true); look(t, false); look(t, false); look(t, false); look(t, false)
+  t.code = 3; t.wait(3e3)                          // the last of these looks is longer
+  assert.equal(t.last(), 'open vid1')
+
+  const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.now += 9 * 60 * MIN; dark.w.setVisible(true); dark.play(1)
+  look(dark, true)
+  assert.equal(dark.onScreen, 'vid1')
+  look(dark, true)
+  assert.equal(dark.onScreen, 'vid2')
 })
 
 test('an advert after a return may take its time', () => {
@@ -284,6 +320,10 @@ test('an advert after a return may take its time', () => {
   short.w.tick(); short.play(1)
   short.w.setVisible(false); short.wait(MIN); short.w.setVisible(true)
   advert(short)
+  for (let i = 0; i < 9; i++) {                    // also in many short looks
+    short.w.setVisible(false); short.now += MIN; short.w.setVisible(true); short.now += 3e3
+    assert.equal(short.last(), 'play')
+  }
   const long = setup()
   long.w.tick(); long.play(1)
   long.w.setVisible(false); long.wait(10 * MIN); long.w.setVisible(true); long.play(1); long.look(MIN)
