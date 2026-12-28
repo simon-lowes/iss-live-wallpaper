@@ -1,0 +1,30 @@
+name: Temporary - the final version, every kind of visit
+on:
+  push:
+    branches: [claude/sleepy-bardeen-xdu844]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-15, label: final-15, dvr: 'false', url: 'https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8', lag: '', plan: 'q45,12 b37,10 n2-40,12 w30,8 q45,12 y90,20 q45,12' }
+          - { os: macos-latest, label: final-26, dvr: 'false', url: 'https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8', lag: '', plan: 'q45,12 b37,10 n2-40,12 w30,8 q45,12 y90,20 q45,12' }
+          - { os: xcode-27, label: final-27, dvr: 'false', url: 'https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8', lag: '', plan: 'q45,12 b37,10 n2-40,12 w30,8 q45,12 y90,20 q45,12' }
+          - { os: macos-latest, label: final-long-26, dvr: 'true', url: 'https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8?dvr_window_length=7200', lag: '', plan: 'w30,8 b37,10 n2-40,12 q60,8 f80,30 y90,20 n5-40,12' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    env: { BASE: ba38f880719a012b1a9f82bac3f8d16514612194, RELOAD: 300e3, LAG: "${{ matrix.lag }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          echo "VERSION macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)); WebKit $(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info CFBundleVersion)"
+          printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/away tmp-mac/away.swift
+          sed -e 's/ISDVR,/${{ matrix.dvr }},/' -e 's#STREAMURL#${{ matrix.url }}#' tmp-mac/live_mac.js > /tmp/answer_mac.js; grep -n "const DVR" /tmp/answer_mac.js
+      - run: HOST=$(echo '${{ matrix.url }}' | cut -d/ -f3) tmp-mac/wake.sh "$BASE" ${{ matrix.label }} on "${{ matrix.plan }}"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.label }}", path: /tmp/shots, if-no-files-found: ignore }
