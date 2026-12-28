@@ -25,7 +25,7 @@ function setup ({ ready = true } = {}) {
         getVideoData: () => ({ video_id: this.asked.at(-1), author: 'x', isLive: true }),
         getIframe: () => ({ style: {} }),
         mute () {},
-        // As in Low Power Mode: macOS refuses a start that is not a user action, silently.
+        // As in Low Power Mode: macOS refuses a start that is not a user action.
         playVideo: () => { if (t.userAction) this.told = 'play' },
         pauseVideo: () => { this.told = 'pause' }
       })
@@ -120,6 +120,28 @@ test('a player that stands still is started again, but not while it loads', () =
   t.page.setVisible(false)
   t.repeat()
   assert.equal(player.told, 'pause')
+})
+
+test('a start that macOS refused is made again, unless the player plays by then or is gone', () => {
+  const t = setup()
+  const [player] = t.players
+  player.ready()
+  const refused = state => {
+    player.told = ''
+    t.state = state
+    player.fire('onAutoplayBlocked')
+    t.timers.pop()()
+    return player.told
+  }
+  assert.equal(refused(3), 'play')                 // it says "buffering", but stands still
+  assert.equal(refused(1), '')
+  player.fire('onAutoplayBlocked')
+  t.page.next()
+  const next = t.players[1].ready()
+  next.told = ''
+  t.state = 3
+  t.timers.pop()()
+  assert.equal(next.told, '')
 })
 
 test('YouTube’s script is fetched until all of it has arrived', () => {
