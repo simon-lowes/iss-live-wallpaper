@@ -1,0 +1,34 @@
+name: Temporary - short looks at a stream without rewind
+on:
+  push:
+    branches: [claude/sleepy-bardeen-xdu844]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-latest, label: window20-final, commit: HEAD, live: 'yes', reload: '30e3', plan: 'c3,4 c90,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3' }
+          - { os: macos-latest, label: window20-before, commit: 2d41757, live: 'yes', reload: '30e3', plan: 'c3,4 c90,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3 c4,3' }
+          - { os: xcode-27, label: stuck-final, commit: HEAD, stuck: '3', reload: '2e3', plan: 'c3,3 c3,3 c3,3 c3,3 c3,3 c3,3 c3,3 c3,3' }
+          - { os: macos-15, label: looks-final, commit: HEAD, dwell: '5e3', reload: '5 * 60e3', plan: 'c3,4 c4,4 c4,4 c4,4 c4,4 c4,4 c4,4 c4,4 c4,4 c4,4 c4,27 c4,4' }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    env: { STUCK: "${{ matrix.stuck }}" }
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          echo "VERSION macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)); WebKit $(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info CFBundleVersion)"
+          printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/away tmp-mac/away.swift
+          git fetch -q origin pull/9/head && git show 003813a:tmp-mac/answer_mac.js > /tmp/clip.js
+          if [ -n "${{ matrix.live }}" ]; then python3 tmp-mac/probe.py /tmp/clip.js 300 https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8; else python3 tmp-mac/probe.py /tmp/clip.js 1200; fi
+      - run: |
+          [ -z "${{ matrix.dwell }}" ] || export DWELL=${{ matrix.dwell }}
+          RELOAD='${{ matrix.reload }}' POLL=no tmp-mac/visits.sh ${{ matrix.commit }} ${{ matrix.label }} on "${{ matrix.plan }}"
+          echo "  == the app's own log:"; grep -E "STILL|NOW|WARN|FAIL" ~/.local/share/iss-wallpaper/webcam.log | sed 's/^/  == /' || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: "${{ matrix.label }}", path: /tmp/shots, if-no-files-found: ignore }
