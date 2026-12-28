@@ -1,4 +1,4 @@
-name: Temporary - back to the desktop
+name: Temporary - back to a live stream
 on:
   push:
     branches: [claude/sleepy-bardeen-xdu844]
@@ -10,11 +10,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, power: 'on', what: short }
-          - { os: macos-latest, power: 'on', what: short }
-          - { os: xcode-27, power: 'on', what: short }
-          - { os: macos-latest, power: 'off', what: short }
-          - { os: xcode-27, power: 'on', what: long }
+          - { os: macos-latest, what: rewind }
+          - { os: macos-latest, what: liveonly }
+          - { os: xcode-27, what: liveonly }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -23,22 +21,18 @@ jobs:
       - run: |
           echo "VERSION macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)); WebKit $(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info CFBundleVersion)"
           printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/away tmp-mac/away.swift
-          git fetch -q origin pull/9/head && git show 003813a:tmp-mac/answer_mac.js > /tmp/clip.js && python3 tmp-mac/probe.py /tmp/clip.js 1200
-      - name: An app covers the desktop
-        if: matrix.what == 'short'
-        run: tmp-mac/visits.sh HEAD cover-fix ${{ matrix.power }} "c3,3 c10,1 c10,1 c10,3 c10,0.6 c3,1 c10,1 c12,1 c10,3 c3,1 c10,1 c10,3"
-      - name: A full screen app in its own space
-        if: matrix.what == 'short' && always()
-        run: tmp-mac/visits.sh HEAD space-fix ${{ matrix.power }} "s3,3 s10,1.2 s10,1.2 s10,3 s10,1 s3,1.2 s10,1.2 s12,1.2 s10,3 s3,1.2 s10,1.2 s10,3"
-      - name: Show Desktop
-        if: matrix.what == 'short' && always()
-        run: tmp-mac/visits.sh HEAD show-fix ${{ matrix.power }} "d3,3 d10,1.2 d10,1.2 d10,3 d3,1.2 d10,3"
-      - name: A view that has had its time, and leaving while the next one loads
-        if: matrix.what == 'short' && always()
-        run: DWELL=5e3 tmp-mac/visits.sh HEAD turn-fix ${{ matrix.power }} "c10,3 c10,21.5 c5,3 c10,27 c3,3"
-      - name: Really away for more than five minutes
-        if: matrix.what == 'long'
-        run: RELOAD='5 * 60e3' POLL=no tmp-mac/visits.sh HEAD long-fix on "s330,3 s3,3 c330,3 c3,3"
+          git fetch -q origin pull/9/head && git show 003813a:tmp-mac/answer_mac.js > /tmp/clip.js
+          if [ ${{ matrix.what }} = rewind ]; then python3 tmp-mac/probe.py /tmp/clip.js 300 https://demo.unified-streaming.com/k8s/live/stable/live.isml/.m3u8 true
+          else python3 tmp-mac/probe.py /tmp/clip.js 300 https://stream.mux.com/v69RSHhFelSm4701snP22dYz2jICy4E4FUyk02rW4gxRM.m3u8 false; fi
+      - name: With rewind, really away for more than five minutes
+        if: matrix.what == 'rewind'
+        run: RELOAD='5 * 60e3' tmp-mac/visits.sh HEAD rewind-fix on "c3,4 c330,6 c3,4"
+      - name: Without rewind, the old version
+        if: matrix.what == 'liveonly'
+        run: RELOAD=30e3 tmp-mac/visits.sh 852323d liveonly-main on "c3,4 c45,6 c45,2 c3,4"
+      - name: Without rewind, the new version
+        if: matrix.what == 'liveonly' && always()
+        run: RELOAD=30e3 tmp-mac/visits.sh HEAD liveonly-fix on "c3,4 c45,6 c45,2 c3,4 c90,6"
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: "visits-${{ matrix.os }}-${{ matrix.power }}-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }
+        with: { name: "live-${{ matrix.os }}-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }

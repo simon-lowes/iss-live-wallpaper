@@ -3,6 +3,10 @@ import sys
 s = open(sys.argv[1]).read()
 def put(s, a, b): assert s.count(a) == 1, (s.count(a), a); return s.replace(a, b)
 s = put(s, "window.name === 'x' ? 0 : 0", sys.argv[2])
+if len(sys.argv) > 3:   # a real live stream instead of the clip
+    import re
+    i, j = s.index('    streamingData: {'), s.index('    videoDetails: {'); s = s[:i] + "    streamingData: { expiresInSeconds: '21540', hlsManifestUrl: '" + sys.argv[3] + "' },\n" + s[j:]
+    s = put(s, "isLiveContent: false", "isLiveContent: true, isLive: true, isLiveDvrEnabled: " + sys.argv[4]); s = put(s, "lengthSeconds: '240'", "lengthSeconds: '0'")
 i = s.index("  let last = '', at = -1"); s = s[:i] + r"""
   if (!/^\/embed\//.test(location.pathname)) return
   const say = m => { try { webkit.messageHandlers.probe.postMessage(m) } catch (e) {} }
