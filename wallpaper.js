@@ -109,8 +109,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   // Standing still although it has shown its picture before. Moving for a moment
   // does not count as going on: a look has to end with a moving picture.
   const stopped = () => returning || !(playing || fresh)
-  const still = () => now() - (returning ? back : asked)
-  const stood = () => `${current ? current.name : 'no picture'}, for ${Math.round(still() / 1e3)} s after ${Math.round((back - hiddenAt) / 60e3)} min out of sight`
+
+  function note (end) {
+    const still = now() - (returning ? back : asked)
+    if (stopped() && still > 1e3) log(`STILL: ${current ? current.name : 'no picture'}, for ${Math.round(still / 1e3)} s after ${Math.round((back - hiddenAt) / 60e3)} min out of sight${end}`)
+  }
 
   const report = () => save(state, current && playing ? current : null, ranked())
 
@@ -230,7 +233,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // YouTube's documentation, so only a clear "false" counts.
       if (video.isLive === false && video.author) return fail('no longer live')
       const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
-      if (stopped() && still() > 2e3) log(`STILL: ${stood()}`)
+      note('')
       returning = fresh = false
       playing = true
       failed = []
@@ -269,10 +272,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (v === visible) return
       visible = v
       if (!v) {
-        if (stopped()) {
-          log(`STILL: ${stood()}, then the desktop was covered again`)
-          waited += now() - asked
-        } else waited = 0
+        note(', then the desktop was covered again')
+        waited = stopped() ? waited + now() - asked : 0
         returning = false
         hiddenAt = now()
         return player.pause()

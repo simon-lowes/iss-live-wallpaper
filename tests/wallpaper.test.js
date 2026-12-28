@@ -260,9 +260,11 @@ test('the log tells when the desktop stood still after a return', () => {
   t.now += 6 * MIN; t.w.setVisible(true); t.now += 200; t.play(3); t.now += 300
   t.code = 3; t.w.onState(3, { video_id: 'vid3' }); t.now += 5e3; t.w.setVisible(false)
   assert.equal(still().pop(), 'STILL: Cam 3, for 5 s after 6 min out of sight, then the desktop was covered again')
+  t.w.setVisible(true); t.now += 500; t.w.setVisible(false)
+  assert.equal(still().length, 3)                  // only swiped past
   t.w.setVisible(true)
   for (let i = 0; i < 5; i++) t.w.onError(5)       // nothing left to show
-  t.w.setVisible(false)
+  t.now += 2e3; t.w.setVisible(false)
   assert.match(still().pop(), /no picture/)
 })
 
