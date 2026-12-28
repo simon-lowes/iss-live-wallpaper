@@ -19,6 +19,7 @@ function setup (opts = {}) {
       open: id => { t.calls.push(`open ${id}`); Object.assign(t, { onScreen: id, code: undefined, video: { video_id: id } }) },
       close: () => { t.onScreen = null },
       play: () => t.calls.push('play'),
+      live: () => t.calls.push('live'),
       pause: () => t.calls.push('pause'),
       state: () => t.code,
       video: () => t.video
@@ -179,11 +180,33 @@ test('a stream that stalls while playing is replaced', () => {
 test('never plays out of sight, and goes on at once when someone returns, however late', () => {
   const t = setup()
   t.w.tick(); t.play(1)
-  for (const away of [5e3, 10 * MIN, 12 * 60 * MIN]) {
+  for (const [away, start] of [
+    [5e3, 'play'], [10 * MIN, 'play'], [160 * MIN, 'play'],   // a new player would show a still picture first
+    [10 * MIN, 'live'], [12 * 60 * MIN, 'live'],   // three hours behind in all, and more: to the live moment
+    [160 * MIN, 'play']
+  ]) {
     const n = t.calls.length
     t.w.setVisible(false); t.wait(away); t.w.setVisible(true)
-    assert.deepEqual(t.calls.slice(n), ['pause', 'play'])   // a new player would show a still picture first
+    assert.deepEqual(t.calls.slice(n), ['pause', start])
   }
+  assert.match(t.logs.at(-1), /^NOW: Cam 1$/)
+  t.w.next(); t.play(2, { allowLiveDvr: false })   // a new camera is not behind
+  assert.match(t.logs.at(-1), /^NOW: Cam 2 .no rewind.$/)
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'play')
+})
+
+test('a camera that never loads is given up even if someone only looks briefly', () => {
+  const t = setup()
+  const look = () => { t.now += 3e3; t.w.tick(); t.w.setVisible(false); t.now += 6 * MIN; t.w.setVisible(true) }
+  t.w.tick(); t.play(1); look(); t.code = 2; look(); look()
+  t.w.next()                                       // here it all starts afresh
+  t.code = -1
+  for (let i = 0; i < 10; i++) look()
+  assert.equal(t.onScreen, 'vid2')                 // it could still be an advert
+  look(); look()
+  assert.notEqual(t.onScreen, 'vid2')
+  assert.ok(t.logs.some(l => l.startsWith('SKIP: c2: no picture')))
 })
 
 test('after a long absence the next camera waits until someone really looks', () => {
@@ -351,6 +374,9 @@ test('a stream that starts after being covered is paused', () => {
   const t = setup()
   t.w.tick(); t.w.setVisible(false); t.play(1)
   assert.equal(t.last(), 'pause')
+  t.w.setVisible(true); t.now += 500; t.w.setVisible(false); t.now += MIN; t.play(1)
+  assert.equal(t.last(), 'pause')
+  assert.ok(!t.logs.some(l => l.startsWith('STILL')))   // nobody saw it stand still
 })
 
 test('next moves on, hidden cameras stay away, and a restart carries on', () => {

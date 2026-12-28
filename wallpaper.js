@@ -7,12 +7,14 @@ const DWELL = 20 * 60e3            // time on one view (up to double for a sunse
 const REPEAT = 6 * 3600e3          // a view regains full appeal this long after showing
 const COOLDOWN = 15 * 60e3         // rest a broken stream; doubles each time it fails
 const COOLDOWN_MAX = 24 * 3600e3
-const START_LIMIT = 90e3           // no picture after this long (may include an advert)
+const START_LIMIT = 90e3           // no picture after this long (may include an advert),
+const LOOKS_LIMIT = 30e3           // or this long in all, if someone came back to a still picture
 const SILENT_LIMIT = 20e3          // stopped or never loaded, without telling us
 const STREAK = 5                   // this many failures in a row: not the cameras' fault
 const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
+const LAG_LIMIT = 3 * 3600e3       // this far behind the live moment: go to it
 const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
 const RESUME_LIMIT = 10e3          // if it stands still this long in all, open it again
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
@@ -93,6 +95,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let back = 0                                     // when the desktop last came into view
   let returning = false                            // in view again, but not moving yet
   let waited = 0                                   // how long it stood still in earlier looks
+  let behind = 0                                   // how far it is behind the live moment
   let doubt = 0                                    // checks left in which it may not go on
   let fresh = false                                // a new player, which has not played yet
   let unlit = 0                                    // checks in view since its light has gone
@@ -121,7 +124,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     fresh = true
-    doubt = waited = 0
+    doubt = waited = behind = 0
     asked = now()
     player.open(cam.youtube)
   }
@@ -212,9 +215,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         if (doubt) doubt--
       } else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
-      const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
-      if (now() - asked > patience) return fail('no picture')
-      if (doubt && waited + now() - asked > RESUME_LIMIT) return reopen()
+      const patience = code !== -1 && code !== 3 ? SILENT_LIMIT : waited ? LOOKS_LIMIT : START_LIMIT
+      const still = waited + now() - asked
+      if (still > patience) return fail('no picture')
+      if (doubt && still > RESUME_LIMIT) return reopen()
       // Standing still. Not while it buffers: a live stream would start over.
       if (code !== 1 && code !== 3) player.play()
       if (code === 1) turn()
@@ -242,7 +246,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       state.shown[current.id] = now()
       if (arrived) {
         Object.assign(state, { current: current.id, since: now(), phase: phaseAt(current, now()), lastKind: current.kind })
-        log(`NOW: ${current.name}`)
+        log(`NOW: ${current.name}${video.allowLiveDvr === false ? ' (no rewind)' : ''}`)   // not documented either
       }
       report()
       if (visible) turn()                          // a short look may end before the next check
@@ -280,12 +284,15 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       }
       asked = back = now()
       if (!current) return this.tick()
-      // Always the same player, however late: it goes on at once (YouTube itself
-      // moves it to the live moment where needed). A new one would stand still.
+      // Always the same player, however late: it goes on at once from where it
+      // stopped, or from the live moment if YouTube no longer has that. A new one
+      // would stand still for seconds.
       returning = true
-      if (back - hiddenAt >= LONG_AWAY) doubt = 12
+      behind += back - hiddenAt
+      if (!fresh && back - hiddenAt >= LONG_AWAY) doubt = 12
       if (doubt && waited > RESUME_LIMIT) reopen()   // it had its chance in earlier looks
-      else player.play()
+      else if (behind < LAG_LIMIT) player.play()
+      else { behind = 0; player.live() }
     },
 
     next (nowHidden = hidden) {

@@ -48,6 +48,8 @@ const player = {
   // wants that again for every new one. What the Mac app runs counts as the user asking, so
   // it makes every start: it answers with play().
   play: () => send({ play: 'now' }),
+  // To the live moment. Without permission to rewind, YouTube ignores the jump: it is close to it anyway.
+  live () { yt?.seekTo?.(1e9, true); player.play() },
   // A player has these only once it has loaded.
   pause: () => yt?.pauseVideo?.(),
   state: () => yt?.getPlayerState?.(),

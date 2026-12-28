@@ -27,7 +27,8 @@ function setup ({ ready = true } = {}) {
         mute () {},
         // As in Low Power Mode: macOS refuses a start that is not a user action.
         playVideo: () => { if (t.userAction) this.told = 'play' },
-        pauseVideo: () => { this.told = 'pause' }
+        pauseVideo: () => { this.told = 'pause' },
+        seekTo: (...to) => { this.jumped = to }
       })
       this.fire('onReady')
       return this
@@ -142,6 +143,18 @@ test('a start that macOS refused is made again, unless the player plays by then 
   t.state = 3
   t.timers.pop()()
   assert.equal(next.told, '')
+})
+
+test('hours later the same player goes on from the live moment', () => {
+  const t = setup()
+  const [player] = t.players
+  const back = ms => { t.page.setVisible(false); t.now += ms; t.page.setVisible(true); return player.told }
+  player.play()
+  assert.equal(back(2 * 3600e3), 'play')
+  assert.equal(player.jumped, undefined)
+  assert.equal(back(2 * 3600e3), 'play')
+  assert.ok(player.jumped[0] > 1e8 && player.jumped[1])   // further than any stream goes
+  assert.equal(t.players.length, 1)
 })
 
 test('YouTube’s script is fetched until all of it has arrived', () => {
