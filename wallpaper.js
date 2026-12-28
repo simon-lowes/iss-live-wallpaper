@@ -104,7 +104,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let fresh = false                                // a new player, which has not played yet
   let again = false                                // and the one before it had not either
   let opened = 0                                   // when it was opened
-  let loading = 0                                  // how long the last new one took to show its picture
+  let loads = [0, 0, 0]                            // how long the last new ones took to show their picture
   let unlit = 0                                    // checks in view since its light has gone
   let resting = 0                                  // no attempts until this time
   let retryWait = RETRY_WAIT
@@ -147,8 +147,9 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     : doubt && still > (lost ? LOST_LIMIT : patient(RESUME_LIMIT))
 
   // Waiting longer than a new player takes is no use, and giving up sooner would
-  // only do harm on a slow connection.
-  const patient = limit => Math.min(SLOW_LIMIT, Math.max(limit, loading))
+  // only do harm on a slow connection. The middle one of the last three, because a
+  // single slow one may have been an advert.
+  const patient = limit => Math.min(SLOW_LIMIT, Math.max(limit, [...loads].sort((a, b) => a - b)[1]))
 
   // Is it time for another view? A sunset stays for all of it.
   function due () {
@@ -262,7 +263,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       if (video.isLive === false && video.author) return fail('no longer live')
       const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
       note('')
-      if (fresh && opened >= back) loading = now() - opened   // it was in view all the time
+      if (fresh && opened >= back) loads = [...loads.slice(1), now() - opened]   // it was in view all the time
       returning = fresh = false
       playing = true
       failed = []

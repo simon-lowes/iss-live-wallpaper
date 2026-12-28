@@ -421,52 +421,56 @@ test('a stream that cannot go on after a return is opened again soon, but only o
   assert.equal(dark.last(), 'open vid2')
 })
 
-test('on a slow connection the old player gets as long as the last new one took', () => {
-  const moves = (t, seconds) => { t.now += seconds * 1e3; t.play(+t.onScreen.at(-1)) }
-  const start = seconds => { const t = setup(); t.w.tick(); moves(t, seconds); return t }
-  const replaced = (t, seconds) => {               // it goes on after so many seconds: too late?
-    const n = t.calls.length
+// New players took so many seconds to show their picture (null: the desktop was
+// out of sight meanwhile). That one stopped again after a minute does not count.
+function after (...loads) {
+  const t = setup()
+  t.w.tick()
+  loads.forEach((seconds, i) => {
+    if (i) { t.now += 24 * 60 * MIN; t.w.next() }
+    if (seconds === null) { t.now += 1e3; t.w.setVisible(false); t.now += MIN; t.w.setVisible(true) }
+    t.now += (seconds ?? 1) * 1e3
+    t.play(+t.onScreen.at(-1))
+    t.look(MIN)
+    t.code = 3; t.w.onState(3, { video_id: t.onScreen })
+    t.play(+t.onScreen.at(-1))
+  })
+  return t
+}
+
+// How many seconds does this one get, before another one is opened?
+function patience (t) {
+  const n = t.calls.length
+  for (let s = 0; s < 60; s++) {
+    t.now += 1e3; t.w.tick(true)
+    if (t.calls.slice(n).some(c => c.startsWith('open'))) return s
+  }
+}
+
+function followsTheConnection (gets, least) {
+  assert.equal(gets(2, 2, 2), least)
+  assert.deepEqual([gets(8), gets(2, 2, 40), gets(2, 40, 2)], [least, least, least])   // one slow start or one advert says nothing
+  assert.deepEqual([gets(8, 9), gets(8, 9, 2), gets(8, 9, 11)], [8, 8, 9])             // but two slow ones do
+  assert.equal(gets(8, 9, 2, 2), least)
+  assert.equal(gets(8, 9, null, null), 8)                                              // out of sight it is no measure
+  assert.equal(gets(40, 40, 40), 12)
+}
+
+test('on a slow connection the old player gets as long as new ones take', () => {
+  followsTheConnection((...loads) => {
+    const t = after(...loads)
     t.w.setVisible(false); t.now += MIN; t.w.setVisible(true)
     t.code = 3; t.w.onState(3, { video_id: t.onScreen })
-    for (let i = 0; i < seconds; i++) { t.now += 1e3; t.w.tick(true) }
-    moves(t, 0); t.look(MIN)
-    return t.calls.slice(n).some(c => c.startsWith('open'))
-  }
-  const slow = start(7)
-  assert.deepEqual([replaced(slow, 7), replaced(slow, 8)], [false, true])
-  slow.look(MIN); slow.code = 3; slow.w.onState(3, { video_id: slow.onScreen }); moves(slow, 2)
-  assert.deepEqual([replaced(slow, 3), replaced(slow, 4)], [false, true])       // that new one was fast
-  slow.w.next(); moves(slow, 7)                    // and this one slow again
-  slow.w.next(); slow.now += 1e3                   // the next one is no measure: it loads out of sight
-  slow.w.setVisible(false); slow.now += MIN; slow.w.setVisible(true); moves(slow, 1)
-  assert.equal(slow.onScreen, 'vid3')
-  assert.deepEqual([replaced(slow, 7), replaced(slow, 8)], [false, true])
-  const advert = start(40)
-  assert.deepEqual([replaced(advert, 12), replaced(advert, 13)], [false, true])
+    return patience(t)
+  }, 3)
 })
 
 test('and a new player gets as long to load, before there is one more try', () => {
-  const t = setup()
-  const next = seconds => {                        // the next camera shows its picture after so many seconds
+  followsTheConnection((...loads) => {
+    const t = after(...loads)
     t.now += 24 * 60 * MIN; t.w.next()
-    t.now += seconds * 1e3; t.play(+t.onScreen.at(-1))
-  }
-  const opened = seconds => {                      // it loads after so many seconds: how many were opened?
-    const n = t.calls.length
-    t.now += 24 * 60 * MIN; t.w.next()
-    for (let i = 0; i < seconds; i++) { t.now += 1e3; t.w.tick(true) }
-    t.code = -1; t.w.tick(true)
-    t.play(+t.onScreen.at(-1))
-    return t.calls.slice(n).filter(c => c.startsWith('open')).length
-  }
-  next(2)
-  assert.deepEqual([opened(5), opened(6)], [1, 2])
-  next(8)                                          // a slow connection
-  assert.deepEqual([opened(8), opened(9)], [1, 2])
-  next(40)                                         // that was an advert
-  assert.equal(opened(12), 1)
-  next(40)
-  assert.equal(opened(13), 2)
+    return patience(t)
+  }, 5)
 })
 
 test('short looks are enough for all this, even if the regular check never falls into one', () => {
