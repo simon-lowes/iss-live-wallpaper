@@ -16,7 +16,7 @@ const MIN_SCORE = 0.15             // worse than this right now: not worth showi
 const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
 const RESUME_LIMIT = 10e3          // if it stands still this long, open it again
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
-const LOOKS = 12                   // or for this many checks in short looks
+const DARK_CHECKS = 3              // or, if this one's light has gone, for so many checks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
 const AURORA_AGE = 30 * 60e3
 
@@ -94,7 +94,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let returning = false                            // in view again, but not moving yet
   let doubt = 0                                    // checks left in which it may not go on
   let fresh = false                                // a new player, which has not played yet
-  let overdue = 0                                  // checks in view since this view had its time
+  let unlit = 0                                    // checks in view since its light has gone
   let resting = 0                                  // no attempts until this time
   let retryWait = RETRY_WAIT
   let starting = true
@@ -113,17 +113,17 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     current = cam
     playing = false
     fresh = true
-    doubt = overdue = 0
+    doubt = unlit = 0
     asked = now()
     player.open(cam.youtube)
   }
 
-  // How much is it time for another view? 0: not yet, 1: this one has had its
-  // time (for a sunset, all of it), 4: its light has gone.
+  const dark = () => score(current, now(), cells) < MIN_SCORE
+
+  // Is it time for another view? A sunset stays for all of it.
   function due () {
-    if (score(current, now(), cells) < MIN_SCORE) return 4
     const golden = phaseAt(current, now()) === 'golden' && state.phase === 'golden'
-    return now() - state.since >= (golden ? 2 * DWELL : DWELL) ? 1 : 0
+    return dark() || now() - state.since >= (golden ? 2 * DWELL : DWELL)
   }
 
   function choose () {
@@ -199,10 +199,10 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       }
       // Standing still. Not while it buffers: a live stream would start over.
       if (code !== 1 && code !== 3) player.play()
-      if (!playing) return
-      // A new player stands still at first. So not while someone only glances.
-      overdue = due() && overdue + due()
-      if (overdue && (overdue >= LOOKS || now() - back >= LONG_LOOK)) { overdue = 0; choose(); report() }
+      if (code !== 1) return
+      // A new player stands still at first, for most of a short look.
+      unlit = dark() ? unlit + 1 : 0
+      if (unlit >= DARK_CHECKS || (due() && now() - back >= LONG_LOOK)) { unlit = 0; choose(); report() }
     },
 
     // YouTube's onStateChange. `video` is its getVideoData().

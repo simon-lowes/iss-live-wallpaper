@@ -196,12 +196,16 @@ test('after a long absence the next camera waits until someone really looks', ()
   assert.equal(t.onScreen, 'vid2')
 })
 
-test('glances add up, so that they bring other views as well, but only now and then', () => {
-  const glance = t => { t.w.setVisible(false); t.wait(5 * MIN); t.w.setVisible(true); t.play(1); t.look(5e3) }
+test('short looks never bring another view, unless its light has gone', () => {
   const t = setup()
-  t.w.tick(); t.play(1); t.look(20 * MIN - 5e3)
-  for (let i = 0; i < 11; i++) { glance(t); assert.equal(t.onScreen, 'vid1') }
-  glance(t)
+  t.w.tick(); t.play(1)
+  for (let i = 0; i < 40; i++) {
+    t.w.setVisible(false); t.wait(5 * MIN); t.w.setVisible(true)
+    t.code = 2; t.w.tick()                         // a check that comes before it moves again
+    t.play(1); t.look(15e3)
+    assert.equal(t.onScreen, 'vid1')
+  }
+  t.look(5e3)
   assert.equal(t.onScreen, 'vid2')
 
   const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
@@ -209,7 +213,10 @@ test('glances add up, so that they bring other views as well, but only now and t
   dark.w.setVisible(false); dark.wait(9 * 60 * MIN)   // the sun has set there: sooner
   dark.w.setVisible(true); dark.play(1); dark.look(10e3)
   assert.equal(dark.onScreen, 'vid1')
-  dark.w.setVisible(false); dark.w.setVisible(true); dark.play(1); dark.look(5e3)
+  dark.w.setVisible(false); dark.w.setVisible(true)
+  dark.code = 2; dark.w.tick()
+  assert.equal(dark.onScreen, 'vid1')              // not before it moves again
+  dark.play(1); dark.look(5e3)
   assert.equal(dark.onScreen, 'vid2')
 })
 
