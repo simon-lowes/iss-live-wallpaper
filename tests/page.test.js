@@ -253,14 +253,14 @@ test('if macOS misses that the connection is back, the page finds out by itself'
   assert.equal(asked.length, 2)
 })
 
-test('a picture that does not move again is noticed after five seconds, not at the next check', () => {
+test('a picture that does not move again is noticed after three seconds, not at the next check', () => {
   const t = setup()
   t.players[0].play()
   t.page.setVisible(false)
-  t.wait(10 * 60e3)
+  t.wait(60e3)
   t.page.setVisible(true)
   t.state = 3
-  t.wait(5000)
+  t.wait(3000)
   assert.equal(t.players.length, 1)
   t.wait(200)
   assert.equal(t.players.length, 2)

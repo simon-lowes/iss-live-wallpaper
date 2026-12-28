@@ -15,9 +15,9 @@ const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const LAG_LIMIT = 3 * 3600e3       // this far behind the live moment: go to it
-const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
-const RESUME_LIMIT = 5e3           // if it stands still this long in all, open it again,
-const LOST_LIMIT = 1.5e3           // or sooner, if the connection was gone meanwhile
+const RESUME_LIMIT = 3e3           // still this long in all after a return: open it again,
+const LOST_LIMIT = 1.5e3           // or sooner, if the connection was gone meanwhile,
+const LOAD_LIMIT = 5e3             // or if a new player has not loaded by then
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
 const DARK_CHECKS = 3              // or, if this one's light has gone, for so many checks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -101,6 +101,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let behind = 0                                   // how far it is behind the live moment
   let doubt = 0                                    // checks left in which it may not go on
   let fresh = false                                // a new player, which has not played yet
+  let again = false                                // and the one before it had not either
   let unlit = 0                                    // checks in view since its light has gone
   let resting = 0                                  // no attempts until this time
   let retryWait = RETRY_WAIT
@@ -126,6 +127,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   function load (cam) {
     current = cam
     playing = false
+    again = fresh
     fresh = true
     doubt = waited = behind = 0
     lost = false
@@ -135,9 +137,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
 
   const dark = () => score(current, now(), cells) < MIN_SCORE
 
-  // It will probably not go on by itself. A new player gets more time, once it
-  // has loaded: it may be showing an advert.
-  const stuck = still => doubt && still > (lost ? LOST_LIMIT : RESUME_LIMIT) && !(fresh && player.state() !== undefined)
+  // It will probably not go on by itself. A new player that does not load gets one
+  // more try. Once it has loaded it has time: it may be showing an advert.
+  const stuck = still => fresh
+    ? !again && still > LOAD_LIMIT && player.state() === undefined
+    : doubt && still > (lost ? LOST_LIMIT : RESUME_LIMIT)
 
   // Is it time for another view? A sunset stays for all of it.
   function due () {
@@ -285,7 +289,8 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
         if (!current) this.tick()
         else if (visible && !playing) reopen()
       }
-      doubt = 12                                   // also for a new player: it may have come too early
+      doubt = 12
+      again = false                                // a new player may have come too early
     },
 
     // YouTube does not allow playing out of sight, and it would waste power.
@@ -306,7 +311,7 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // would stand still for seconds.
       returning = true
       behind += back - hiddenAt
-      if (back - hiddenAt >= LONG_AWAY) doubt = 12
+      doubt = 12
       if (online && ((lost && fresh) || stuck(waited))) reopen()   // it had its chance
       else if (behind < LAG_LIMIT) player.play()
       else { behind = 0; player.live() }
