@@ -270,7 +270,7 @@ test('a picture that does not move again is noticed soon, not at the next check'
     assert.equal(t.players.length, 1)
     t.wait(1000)
     assert.equal(t.players.length, 2)
-    t.wait(4000)                                   // and that the new one does not load, after five
+    t.wait(Math.max(5000, loading) - 1000)         // and that the new one does not load, after five
     assert.equal(t.players.length, 2)
     t.wait(1200)
     assert.equal(t.players.length, 3)

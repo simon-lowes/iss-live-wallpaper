@@ -445,6 +445,30 @@ test('on a slow connection the old player gets as long as the last new one took'
   assert.deepEqual([replaced(advert, 12), replaced(advert, 13)], [false, true])
 })
 
+test('and a new player gets as long to load, before there is one more try', () => {
+  const t = setup()
+  const next = seconds => {                        // the next camera shows its picture after so many seconds
+    t.now += 24 * 60 * MIN; t.w.next()
+    t.now += seconds * 1e3; t.play(+t.onScreen.at(-1))
+  }
+  const opened = seconds => {                      // it loads after so many seconds: how many were opened?
+    const n = t.calls.length
+    t.now += 24 * 60 * MIN; t.w.next()
+    for (let i = 0; i < seconds; i++) { t.now += 1e3; t.w.tick(true) }
+    t.code = -1; t.w.tick(true)
+    t.play(+t.onScreen.at(-1))
+    return t.calls.slice(n).filter(c => c.startsWith('open')).length
+  }
+  next(2)
+  assert.deepEqual([opened(5), opened(6)], [1, 2])
+  next(8)                                          // a slow connection
+  assert.deepEqual([opened(8), opened(9)], [1, 2])
+  next(40)                                         // that was an advert
+  assert.equal(opened(12), 1)
+  next(40)
+  assert.equal(opened(13), 2)
+})
+
 test('short looks are enough for all this, even if the regular check never falls into one', () => {
   const look = (t, moves) => {
     t.w.setVisible(false); t.now += 10 * MIN

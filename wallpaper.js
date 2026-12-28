@@ -15,10 +15,10 @@ const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
 const LAG_LIMIT = 3 * 3600e3       // this far behind the live moment: go to it
-const RESUME_LIMIT = 3e3           // still this long in all after a return: open it again
-const RESUME_LIMIT_MAX = 12e3      // (later on a slow connection, at the latest after this),
+const RESUME_LIMIT = 3e3           // still this long in all after a return: open it again,
 const LOST_LIMIT = 1.5e3           // or sooner, if the connection was gone meanwhile,
 const LOAD_LIMIT = 5e3             // or if a new player has not loaded by then
+const SLOW_LIMIT = 12e3            // (later on a slow connection, but not later than this)
 const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
 const DARK_CHECKS = 3              // or, if this one's light has gone, for so many checks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
@@ -140,15 +140,15 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
 
   const dark = () => score(current, now(), cells) < MIN_SCORE
 
-  // It will probably not go on by itself. Waiting longer than a new player takes
-  // is no use, and giving up sooner would only do harm on a slow connection.
-  const limit = () => lost ? LOST_LIMIT : Math.min(RESUME_LIMIT_MAX, Math.max(RESUME_LIMIT, loading))
-
-  // A new player that does not load gets one more try. Once it has loaded it has
-  // time: it may be showing an advert.
+  // It will probably not go on by itself. A new player that does not load gets one
+  // more try. Once it has loaded it has time: it may be showing an advert.
   const stuck = still => fresh
-    ? !again && still > LOAD_LIMIT && player.state() === undefined
-    : doubt && still > limit()
+    ? !again && still > patient(LOAD_LIMIT) && player.state() === undefined
+    : doubt && still > (lost ? LOST_LIMIT : patient(RESUME_LIMIT))
+
+  // Waiting longer than a new player takes is no use, and giving up sooner would
+  // only do harm on a slow connection.
+  const patient = limit => Math.min(SLOW_LIMIT, Math.max(limit, loading))
 
   // Is it time for another view? A sunset stays for all of it.
   function due () {
