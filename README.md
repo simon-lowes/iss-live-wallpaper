@@ -68,7 +68,8 @@ top. Re-run `install.sh` after editing it. How they were chosen:
 - Changes are cuts, not crossfades: only one player may run at a time.
 - It fits the picture to the screen, so most Macs show thin black bars.
 - It is silent, and pauses when windows completely cover the desktop or the
-  screen sleeps.
+  screen sleeps. When you return, the same view goes on at once; the next one
+  comes when you have looked for about 20 seconds.
 - YouTube may ask some connections, such as VPNs, to "confirm you're not a bot". The
   wallpaper cannot answer that; it waits and tries again.
 - It streams video whenever the desktop is visible, also in Low Power Mode. That

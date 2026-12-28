@@ -13,7 +13,10 @@ const STREAK = 5                   // this many failures in a row: not the camer
 const RETRY_WAIT = 60e3            // then wait, doubling up to ten minutes
 const RETRY_WAIT_MAX = 10 * 60e3
 const MIN_SCORE = 0.15             // worse than this right now: not worth showing
-const RELOAD_AFTER = 5 * 60e3      // hidden this long: rejoin the stream live
+const LONG_AWAY = 5 * 60e3         // hidden this long: the stream may not go on;
+const RESUME_LIMIT = 10e3          // if it stands still this long, open it again
+const LONG_LOOK = 20e3             // the next view waits until someone looks this long,
+const LOOKS = 12                   // or for this many checks in short looks
 const AURORA_URL = 'https://services.swpc.noaa.gov/json/ovation_aurora_latest.json'
 const AURORA_AGE = 30 * 60e3
 
@@ -87,6 +90,11 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
   let playing = false
   let visible = true
   let hiddenAt = 0
+  let back = 0                                     // when the desktop last came into view
+  let returning = false                            // in view again, but not moving yet
+  let doubt = 0                                    // checks left in which it may not go on
+  let fresh = false                                // a new player, which has not played yet
+  let overdue = 0                                  // checks in view since this view had its time
   let resting = 0                                  // no attempts until this time
   let retryWait = RETRY_WAIT
   let starting = true
@@ -97,13 +105,25 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     .map(c => [score(c, now(), cells, state), c])
     .sort((a, b) => b[0] - a[0])
 
+  const stood = () => `${current ? current.name : 'no picture'}, for ${Math.round((now() - back) / 1e3)} s after ${Math.round((back - hiddenAt) / 60e3)} min out of sight`
+
   const report = () => save(state, current && playing ? current : null, ranked())
 
   function load (cam) {
     current = cam
     playing = false
+    fresh = true
+    doubt = overdue = 0
     asked = now()
     player.open(cam.youtube)
+  }
+
+  // How much is it time for another view? 0: not yet, 1: this one has had its
+  // time (for a sunset, all of it), 4: its light has gone.
+  function due () {
+    if (score(current, now(), cells) < MIN_SCORE) return 4
+    const golden = phaseAt(current, now()) === 'golden' && state.phase === 'golden'
+    return now() - state.since >= (golden ? 2 * DWELL : DWELL) ? 1 : 0
   }
 
   function choose () {
@@ -163,20 +183,26 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       const code = player.state()
       const video = player.video() || {}
       if (code === 1 && !playing) return this.onState(code, video)
-      if (code === 1) asked = now()
-      else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
+      if (code === 1) {
+        asked = now()
+        returning = false
+        if (doubt) doubt--
+      } else if (video.errorCode) return fail(`YouTube error ${video.errorCode}`)
       // During an advert it keeps saying "not started" (-1) or "buffering" (3).
       const patience = code === -1 || code === 3 ? START_LIMIT : SILENT_LIMIT
       if (now() - asked > patience) return fail('no picture')
+      if (doubt && now() - asked > RESUME_LIMIT) {
+        const before = current
+        if (due()) choose()
+        if (current === before) load(current)
+        return
+      }
       // Standing still. Not while it buffers: a live stream would start over.
       if (code !== 1 && code !== 3) player.play()
       if (!playing) return
-      const age = now() - state.since
-      const phase = phaseAt(current, now())
-      const usable = score(current, now(), cells) >= MIN_SCORE
-      // Stay for the whole sunset; leave early if the light has gone.
-      const limit = phase === 'golden' && state.phase === 'golden' ? 2 * DWELL : DWELL
-      if (!usable || age >= limit) { choose(); report() }
+      // A new player stands still at first. So not while someone only glances.
+      overdue = due() && overdue + due()
+      if (overdue && (overdue >= LOOKS || now() - back >= LONG_LOOK)) { overdue = 0; choose(); report() }
     },
 
     // YouTube's onStateChange. `video` is its getVideoData().
@@ -191,7 +217,9 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
       // A finished stream lives on as an ordinary recording. isLive is not in
       // YouTube's documentation, so only a clear "false" counts.
       if (video.isLive === false && video.author) return fail('no longer live')
-      const arrived = failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL)
+      const arrived = fresh && (failed.length || state.current !== current.id || !(now() - state.since < 2 * DWELL))
+      if (returning && now() - back > 2e3) log(`STILL: ${stood()}`)
+      returning = fresh = false
       playing = true
       failed = []
       retryWait = RETRY_WAIT
@@ -224,13 +252,19 @@ function createWallpaper ({ cams, state, hidden = [], player, now = Date.now, ra
     setVisible (v) {
       if (v === visible) return
       visible = v
-      if (!v) { hiddenAt = now(); return player.pause() }
-      const before = current
-      asked = now()
+      if (!v) {
+        if (returning) log(`STILL: ${stood()}, then the desktop was covered again`)
+        returning = false
+        hiddenAt = now()
+        return player.pause()
+      }
+      asked = back = now()
       if (!current) return this.tick()
-      if (now() - hiddenAt < RELOAD_AFTER) return player.play()
-      if (now() - state.since >= DWELL || score(current, now(), cells) < MIN_SCORE) choose()
-      if (current === before) load(current)        // rejoin at the live moment
+      // Always the same player, however late: it goes on at once (YouTube itself
+      // moves it to the live moment where needed). A new one would stand still.
+      returning = true
+      if (back - hiddenAt >= LONG_AWAY) doubt = 12
+      player.play()
     },
 
     next (nowHidden = hidden) {

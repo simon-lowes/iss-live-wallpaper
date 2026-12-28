@@ -31,6 +31,7 @@ function setup (opts = {}) {
   })
   t.play = (n, extra) => { t.code = 1; t.w.onState(1, { video_id: `vid${n}`, author: 'x', isLive: true, ...extra }) }
   t.wait = ms => { t.now += ms; t.w.tick() }
+  t.look = ms => { for (; ms > 0; ms -= 5e3) t.wait(5e3) }
   t.last = () => t.calls.at(-1)
   return t
 }
@@ -175,19 +176,73 @@ test('a stream that stalls while playing is replaced', () => {
   assert.equal(t.last(), 'open vid2')
 })
 
-test('never plays out of sight, and returns to the live moment', () => {
+test('never plays out of sight, and goes on at once when someone returns, however late', () => {
   const t = setup()
   t.w.tick(); t.play(1)
+  for (const away of [5e3, 10 * MIN, 12 * 60 * MIN]) {
+    const n = t.calls.length
+    t.w.setVisible(false); t.wait(away); t.w.setVisible(true)
+    assert.deepEqual(t.calls.slice(n), ['pause', 'play'])   // a new player would show a still picture first
+  }
+})
+
+test('after a long absence the next camera waits until someone really looks', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true); t.play(1)
+  t.look(15e3)
+  assert.equal(t.onScreen, 'vid1')
+  t.look(5e3)
+  assert.equal(t.onScreen, 'vid2')
+})
+
+test('glances add up, so that they bring other views as well, but only now and then', () => {
+  const glance = t => { t.w.setVisible(false); t.wait(5 * MIN); t.w.setVisible(true); t.play(1); t.look(5e3) }
+  const t = setup()
+  t.w.tick(); t.play(1); t.look(20 * MIN - 5e3)
+  for (let i = 0; i < 11; i++) { glance(t); assert.equal(t.onScreen, 'vid1') }
+  glance(t)
+  assert.equal(t.onScreen, 'vid2')
+
+  const dark = setup({ cams: [cam(1, 10), { ...cam(2), lon: 180, light: { night: 0.5 } }] })
+  dark.w.tick(); dark.play(1)
+  dark.w.setVisible(false); dark.wait(9 * 60 * MIN)   // the sun has set there: sooner
+  dark.w.setVisible(true); dark.play(1); dark.look(10e3)
+  assert.equal(dark.onScreen, 'vid1')
+  dark.w.setVisible(false); dark.w.setVisible(true); dark.play(1); dark.look(5e3)
+  assert.equal(dark.onScreen, 'vid2')
+})
+
+test('the log tells when the desktop stood still after a return', () => {
+  const t = setup()
+  const still = () => t.logs.filter(m => m.startsWith('STILL'))
+  t.w.tick(); t.play(1)
+  t.w.setVisible(false); t.now += 10 * MIN; t.w.setVisible(true); t.now += 300; t.play(1)
+  t.look(MIN)
   t.w.setVisible(false)
-  assert.equal(t.last(), 'pause')
-  t.wait(MIN)
-  assert.equal(t.last(), 'pause')
+  assert.deepEqual(still(), [])
+  t.now += 10 * MIN; t.w.setVisible(true); t.now += 4e3; t.play(1)
+  assert.deepEqual(still(), ['STILL: Cam 1, for 4 s after 10 min out of sight'])
+  t.w.setVisible(false); t.now += 7 * MIN; t.w.setVisible(true); t.now += 3e3; t.w.setVisible(false)
+  assert.equal(still()[1], 'STILL: Cam 1, for 3 s after 7 min out of sight, then the desktop was covered again')
   t.w.setVisible(true)
-  assert.equal(t.last(), 'play')
+  for (let i = 0; i < 5; i++) t.w.onError(5)       // nothing left to show
+  t.w.setVisible(false)
+  assert.match(still()[2], /no picture/)
+})
+
+test('a stream that cannot go on after a long absence is opened again soon, but only once', () => {
+  const t = setup()
+  t.w.tick(); t.play(1)
   t.w.setVisible(false); t.wait(10 * MIN); t.w.setVisible(true)
+  t.code = 3; t.w.onState(3, { video_id: 'vid1' })
+  t.wait(5e3)
+  assert.equal(t.last(), 'play')
+  t.wait(6e3)
   assert.equal(t.last(), 'open vid1')
-  t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
-  assert.equal(t.last(), 'open vid2')
+  const n = t.calls.length
+  t.code = 3; t.look(60e3)                         // from here on, as patient as with any other
+  assert.ok(!t.calls.slice(n).some(c => c.startsWith('open')))
 })
 
 test('a stream that starts after being covered is paused', () => {
@@ -260,10 +315,12 @@ test('a restart does not return to a camera that is being rested', () => {
   assert.equal(t.last(), 'open vid2')
 })
 
-test('the only camera left starts again after the desktop was covered for long', () => {
+test('the only camera left is opened again if it cannot go on after a long absence', () => {
   const t = setup({ cams: [cam(1)] })
   t.w.tick(); t.play(1)
   t.w.setVisible(false); t.wait(60 * MIN); t.w.setVisible(true)
+  assert.equal(t.last(), 'play')
+  t.code = 3; t.look(15e3)
   assert.equal(t.last(), 'open vid1')
 })
 
