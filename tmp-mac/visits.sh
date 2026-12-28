@@ -11,10 +11,11 @@ mkdir -p /tmp/a-folder; open /tmp/a-folder; sleep 3                       # a Fi
 case "$4" in *s*) echo full >&3; sleep 4; open -a Finder; sleep 3;; esac
 ./install.sh > /tmp/install.log 2>&1 || { cat /tmp/install.log; exit 1; }
 for i in $(seq 80); do grep -q "SCREEN MOVING" /tmp/trace.txt && break; sleep 0.5; done; sleep 3
+mc() { "/System/Applications/Mission Control.app/Contents/MacOS/Mission Control" 1 || echo "Mission Control failed"; }   # what the Show Desktop key and gesture do
 n=0; for v in $4; do n=$((n + 1)); k=${v:0:1}; a=${v:1}; away=${a%,*}; back=${a#*,}
-  say "== visit $n leaves $v"; if [ "$k" = c ]; then echo cover >&3; else echo front >&3; fi
+  say "== visit $n leaves $v"; case $k in c) echo cover >&3;; d) if [ $n = 1 ]; then echo cover >&3; else mc; fi;; *) echo front >&3;; esac
   sleep "$away"
-  say "== visit $n returns"; if [ "$k" = c ]; then echo uncover >&3; else open -a Finder; fi
+  say "== visit $n returns"; case $k in c) echo uncover >&3;; d) mc;; *) open -a Finder;; esac
   case "$back" in 0*|1*|2) ;; *) (sleep 0.6; for p in a b c; do screencapture -x -t jpg "/tmp/shots/$2-$n$p.jpg"; sleep 0.9; done) & ;; esac
   sleep "$back"
 done

@@ -13,10 +13,10 @@ jobs:
           - { os: macos-15, power: 'on', what: short }
           - { os: macos-latest, power: 'on', what: short }
           - { os: xcode-27, power: 'on', what: short }
-          - { os: xcode-27, power: 'off', what: short }
+          - { os: macos-latest, power: 'off', what: short }
           - { os: xcode-27, power: 'on', what: long }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 18
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with: { fetch-depth: 0 }
@@ -26,13 +26,19 @@ jobs:
           git fetch -q origin pull/9/head && git show 003813a:tmp-mac/answer_mac.js > /tmp/clip.js && python3 tmp-mac/probe.py /tmp/clip.js 1200
       - name: An app covers the desktop
         if: matrix.what == 'short'
-        run: tmp-mac/visits.sh 852323d cover-main ${{ matrix.power }} "c3,4 c3,4 c10,5 c10,0.6 c3,5 c10,1.2 c3,5 c10,2 c3,5 c10,5"
+        run: tmp-mac/visits.sh HEAD cover-fix ${{ matrix.power }} "c3,3 c10,1 c10,1 c10,3 c10,0.6 c3,1 c10,1 c12,1 c10,3 c3,1 c10,1 c10,3"
       - name: A full screen app in its own space
         if: matrix.what == 'short' && always()
-        run: tmp-mac/visits.sh 852323d space-main ${{ matrix.power }} "s3,4 s3,4 s10,5 s10,1 s3,5 s10,1.6 s3,5 s10,2.5 s3,5 s10,5"
+        run: tmp-mac/visits.sh HEAD space-fix ${{ matrix.power }} "s3,3 s10,1.2 s10,1.2 s10,3 s10,1 s3,1.2 s10,1.2 s12,1.2 s10,3 s3,1.2 s10,1.2 s10,3"
+      - name: Show Desktop
+        if: matrix.what == 'short' && always()
+        run: tmp-mac/visits.sh HEAD show-fix ${{ matrix.power }} "d3,3 d10,1.2 d10,1.2 d10,3 d3,1.2 d10,3"
+      - name: A view that has had its time, and leaving while the next one loads
+        if: matrix.what == 'short' && always()
+        run: DWELL=5e3 tmp-mac/visits.sh HEAD turn-fix ${{ matrix.power }} "c10,3 c10,21.5 c5,3 c10,27 c3,3"
       - name: Really away for more than five minutes
         if: matrix.what == 'long'
-        run: RELOAD='5 * 60e3' POLL=no tmp-mac/visits.sh 852323d long-main on "s330,6 s3,5 c330,6 c3,5"
+        run: RELOAD='5 * 60e3' POLL=no tmp-mac/visits.sh HEAD long-fix on "s330,3 s3,3 c330,3 c3,3"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: "visits-${{ matrix.os }}-${{ matrix.power }}-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }

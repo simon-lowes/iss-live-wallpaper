@@ -31,5 +31,7 @@ h = put(h, "onStateChange: e =>", "onStateChange: e => (" + t("'state ' + e.data
 h = re.sub(r"onAutoplayBlocked: \(\) =>", "onAutoplayBlocked: () => (" + t("'START REFUSED (onAutoplayBlocked)'") + ", 1) &&", h)
 open('wallpaper.html', 'w').write(h)
 j = open('wallpaper.js').read()
-if 'const RELOAD_AFTER = 5 * 60e3' in j: j = j.replace('const RELOAD_AFTER = 5 * 60e3', f'const RELOAD_AFTER = {reload_ms}')
+import os
+for name in ('RELOAD_AFTER', 'LONG_AWAY'): j = j.replace(f'const {name} = 5 * 60e3', f'const {name} = {reload_ms}')
+if os.environ.get('DWELL'): j = put(j, 'const DWELL = 20 * 60e3', 'const DWELL = ' + os.environ['DWELL'])
 open('wallpaper.js', 'w').write(j)
