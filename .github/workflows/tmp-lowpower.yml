@@ -1,0 +1,36 @@
+name: Temporary - Low Power Mode
+on:
+  push:
+    branches: [claude/sleepy-bardeen-xdu844]
+permissions:
+  contents: read
+jobs:
+  mac:
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [old, new, long]
+    runs-on: xcode-27
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - run: |
+          echo "VERSION macOS $(sw_vers -productVersion) ($(sw_vers -buildVersion)); WebKit $(defaults read /System/Library/Frameworks/WebKit.framework/Resources/Info CFBundleVersion); $(swiftc --version 2>/dev/null | head -1)"
+          printf 'import Foundation\nexit(ProcessInfo.processInfo.isLowPowerModeEnabled ? 0 : 1)\n' > /tmp/islow.swift && swiftc -o /tmp/islow /tmp/islow.swift && swiftc -o /tmp/cover tmp-mac/cover.swift
+      - name: The version before 8, and main when the stream breaks
+        if: matrix.what == 'old'
+        run: |
+          tmp-mac/break.sh cfe5751 "before 8" on never-started
+          tmp-mac/break.sh 935d264 "main" on broke-while-playing
+      - name: This branch
+        if: matrix.what == 'new'
+        run: |
+          tmp-mac/break.sh HEAD "this branch" on fixed
+          tmp-mac/break.sh HEAD "this branch" off fixed-normal
+      - name: Many cameras, covered and uncovered, in Low Power Mode
+        if: matrix.what == 'long'
+        run: tmp-mac/long.sh
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.what != 'long'
+        with: { name: "shots-${{ matrix.what }}", path: /tmp/shots, if-no-files-found: ignore }
